@@ -1,0 +1,214 @@
+apiVersion: scaffolder.backstage.io/v1beta3
+kind: Template
+metadata:
+  name: storage-bucket-template
+  title: Storage Bucket (Crossplane)
+  description: >-
+    Provisiona um StorageBucket via Crossplane usando fluxo GitOps: gera o XR e
+    a entidade Resource do catálogo e abre um Pull Request no GitHub para
+    validação automática.
+  tags:
+    - crossplane
+    - storage
+    - s3
+    - gitops
+spec:
+  owner: user:default/rodev-ops
+  type: infrastructure
+
+  parameters:
+    - title: Configuração do Bucket
+      required:
+        - name
+        - namespace
+        - team
+        - region
+      properties:
+        name:
+          title: Nome do recurso
+          type: string
+          minLength: 2
+          maxLength: 30
+          pattern: '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'
+          description: >-
+            Identificador do StorageBucket (minúsculas, números e hífen). O nome
+            final do bucket no S3 será <namespace>-<nome>.
+          ui:autofocus: true
+        namespace:
+          title: Namespace Kubernetes
+          type: string
+          minLength: 2
+          maxLength: 32
+          pattern: '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'
+          description: >-
+            Namespace do cluster onde o XR será criado (ex.: time-pagamentos).
+        team:
+          title: Time
+          type: string
+          minLength: 2
+          description: Time dono do bucket (vira label no Kubernetes e tag na AWS).
+        description:
+          title: Descrição
+          type: string
+          description: Descrição curta exibida no catálogo do Backstage.
+        region:
+          title: Região AWS
+          type: string
+          default: sa-east-1
+          enum:
+            - sa-east-1
+            - us-east-1
+            - us-west-2
+          enumNames:
+            - sa-east-1 (São Paulo)
+            - us-east-1 (N. Virginia)
+            - us-west-2 (Oregon)
+          description: Região AWS onde o bucket será provisionado.
+        versioning:
+          title: Habilitar versionamento
+          type: boolean
+          default: false
+          description: Mantém versões anteriores dos objetos armazenados no bucket.
+        publicAccess:
+          title: Permitir acesso público de leitura
+          type: boolean
+          default: false
+          description: >-
+            Por padrão todo acesso público é bloqueado. Habilite apenas se o
+            bucket realmente precisar expor objetos publicamente.
+
+    - title: Catálogo e Grafo de Dependências
+      required:
+        - owner
+      properties:
+        owner:
+          title: Owner (Catálogo)
+          type: string
+          description: Usuário ou grupo responsável por este Resource no catálogo.
+          ui:field: OwnerPicker
+          ui:options:
+            defaultNamespace: false
+            catalogFilter:
+              kind:
+                - Group
+                - User
+        system:
+          title: System (opcional)
+          type: string
+          description: Sistema ao qual o bucket pertence (cria relação partOf no grafo).
+          ui:field: EntityPicker
+          ui:options:
+            defaultKind: System
+            defaultNamespace: false
+            catalogFilter:
+              kind: System
+        dependencyOf:
+          title: Consumido por (opcional)
+          type: array
+          items:
+            type: string
+          description: >-
+            Componentes/serviços que usam este bucket (cria relação dependsOn no grafo).
+          ui:field: MultiEntityPicker
+          ui:options:
+            defaultNamespace: false
+            catalogFilter:
+              kind: Component
+
+    - title: Destino GitOps (Pull Request)
+      required:
+        - repoUrl
+      properties:
+        repoUrl:
+          title: Repositório de destino
+          type: string
+          default: github.com?owner=RoDev-Ops&repo=platform-idp
+          description: Repositório GitHub onde o Pull Request será aberto.
+          ui:field: RepoUrlPicker
+          ui:options:
+            allowedHosts:
+              - github.com
+            requestUserCredentials:
+              secretsKey: USER_OAUTH_TOKEN
+        targetBranch:
+          title: Branch base (opcional)
+          type: string
+          description: >-
+            Branch alvo do Pull Request. Deixe em branco para usar a branch padrão
+            do repositório (ex.: master ou main).
+
+  steps:
+    - id: fetch-xr
+      name: Gerar manifesto Crossplane (StorageBucket)
+      action: fetch:template
+      input:
+        url: ./skeleton/xr
+        targetPath: crossplane/buckets/${{ parameters.namespace }}/${{ parameters.name }}
+        trimBlocks: true
+        lstripBlocks: true
+        values:
+          name: ${{ parameters.name }}
+          namespace: ${{ parameters.namespace }}
+          bucketName: ${{ parameters.namespace }}-${{ parameters.name }}
+          team: ${{ parameters.team }}
+          ownerLogin: ${{ user.entity.metadata.annotations['github.com/user-login'] or user.entity.metadata.name or parameters.owner }}
+          region: ${{ parameters.region }}
+          versioning: ${{ parameters.versioning }}
+          publicAccess: ${{ parameters.publicAccess }}
+
+    - id: fetch-catalog
+      name: Gerar catalog-info.yaml (Resource)
+      action: fetch:template
+      input:
+        url: ./skeleton/catalog
+        targetPath: catalog/${{ parameters.namespace }}/${{ parameters.name }}
+        trimBlocks: true
+        lstripBlocks: true
+        values:
+          name: ${{ parameters.name }}
+          namespace: ${{ parameters.namespace }}
+          bucketName: ${{ parameters.namespace }}-${{ parameters.name }}
+          team: ${{ parameters.team }}
+          description: ${{ parameters.description or ('Bucket S3 do time ' + parameters.team + ' (' + parameters.region + ') provisionado via Crossplane.') }}
+          region: ${{ parameters.region }}
+          owner: ${{ parameters.owner }}
+          system: ${{ parameters.system }}
+          dependencyOf: ${{ parameters.dependencyOf }}
+
+    - id: publish-pr
+      name: Abrir Pull Request no GitHub
+      action: publish:github:pull-request
+      input:
+        repoUrl: ${{ parameters.repoUrl }}
+        branchName: idp/storage-bucket-${{ parameters.namespace }}-${{ parameters.name }}
+        targetBranchName: ${{ parameters.targetBranch }}
+        title: "feat(storage): provisionar bucket ${{ parameters.namespace }}-${{ parameters.name }}"
+        commitMessage: "feat(storage): adicionar StorageBucket ${{ parameters.namespace }}-${{ parameters.name }}"
+        update: true
+        token: ${{ secrets.USER_OAUTH_TOKEN }}
+        description: |
+          ## Novo StorageBucket (Self-Service IdP)
+
+          Solicitado via Backstage Software Template (`storage-bucket-template`).
+
+          | Campo | Valor |
+          | --- | --- |
+          | **Bucket (S3)** | `${{ parameters.namespace }}-${{ parameters.name }}` |
+          | **Namespace K8s** | `${{ parameters.namespace }}` |
+          | **Time** | `${{ parameters.team }}` |
+          | **Região** | `${{ parameters.region }}` |
+          | **Versionamento** | `${{ parameters.versioning }}` |
+          | **Acesso público** | `${{ parameters.publicAccess }}` |
+          | **Owner (Catálogo)** | `${{ parameters.owner }}` |
+
+          ### Arquivos incluídos
+          - `crossplane/buckets/${{ parameters.namespace }}/${{ parameters.name }}/storage-bucket.yaml` (XR Crossplane)
+          - `catalog/${{ parameters.namespace }}/${{ parameters.name }}/catalog-info.yaml` (Entidade `Resource` do Backstage)
+
+          > Após a validação automática e o merge deste PR, o recurso será importado automaticamente no catálogo do Backstage.
+
+  output:
+    links:
+      - title: Abrir Pull Request no GitHub
+        icon: github
+        url: ${{ steps['publish-pr'].output.remoteUrl }}

@@ -1,0 +1,26 @@
+apiVersion: backstage.io/v1alpha1
+kind: Resource
+metadata:
+  name: ${{ values.bucketName | dump }}
+  title: ${{ (values.name + ' (' + values.namespace + ')') | dump }}
+  description: ${{ values.description | dump }}
+  tags:
+    - crossplane
+    - storage-bucket
+    - s3
+    - ${{ values.region }}
+  annotations:
+    backstage.io/kubernetes-id: ${{ values.bucketName | dump }}
+    backstage.io/kubernetes-namespace: ${{ values.namespace | dump }}
+spec:
+  type: s3-bucket
+  owner: ${{ values.owner | dump }}
+{% if values.system %}
+  system: ${{ values.system | dump }}
+{% endif %}
+{% if values.dependencyOf and values.dependencyOf.length %}
+  dependencyOf:
+{% for dep in values.dependencyOf %}
+    - ${{ dep | dump }}
+{% endfor %}
+{% endif %}

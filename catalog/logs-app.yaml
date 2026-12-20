@@ -1,12 +1,17 @@
 apiVersion: backstage.io/v1alpha1
-kind: Component
+kind: Resource
 metadata:
   name: logs-app
+  title: logs-app (time-pagamentos)
   description: Bucket de logs do time de pagamentos (StorageBucket via Crossplane).
+  tags:
+    - crossplane
+    - storage-bucket
+    - s3
+    - sa-east-1
   annotations:
     backstage.io/kubernetes-id: logs-app
     backstage.io/kubernetes-namespace: time-pagamentos
 spec:
-  type: service
-  lifecycle: experimental
+  type: s3-bucket
   owner: user:default/rodev-ops

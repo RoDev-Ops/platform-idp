@@ -1,0 +1,14 @@
+apiVersion: idp.rodevops.io/v1alpha1
+kind: StorageBucket
+metadata:
+  name: ${{ values.name | dump }}
+  namespace: ${{ values.namespace | dump }}
+  labels:
+    team: ${{ values.team | dump }}
+    backstage.io/kubernetes-id: ${{ values.bucketName | dump }}
+spec:
+  team: ${{ values.team | dump }}
+  owner: ${{ values.ownerLogin | dump }}
+  region: ${{ values.region | dump }}
+  versioning: ${{ values.versioning | dump }}
+  publicAccess: ${{ values.publicAccess | dump }}

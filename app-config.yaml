@@ -193,6 +193,15 @@ catalog:
   rules:
     - allow: [Component, System, API, Resource, Location]
   providers:
+    github:
+      idpResources:
+        organization: '${GITHUB_ORG}'
+        catalogPath: '/catalog/**/catalog-info.yaml'
+        validateLocationsExist: false
+        schedule:
+          initialDelay: { seconds: 5 }
+          frequency: { minutes: 2 }
+          timeout: { minutes: 3 }
     githubOrg:
       id: github
       githubUrl: https://github.com
@@ -202,9 +211,15 @@ catalog:
         frequency: { minutes: 30 }
         timeout: { minutes: 5 }
   locations:
-    # Serviços do IdP (XRs de exemplo)
+    # Recursos locais do IdP (XR de exemplo)
     - type: file
       target: ../../catalog/logs-app.yaml
+
+    # Software Templates do IdP (Self-Service)
+    - type: file
+      target: ../../templates/storage-bucket/template.yaml
+      rules:
+        - allow: [Template]
 
     # Local example data, file locations are relative to the backend process, typically `packages/backend`
     - type: file
