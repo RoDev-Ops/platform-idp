@@ -198,7 +198,7 @@ catalog:
       githubUrl: https://github.com
       orgs: ['${GITHUB_ORG}']
       schedule:
-        initialDelay: { seconds: 10 }
+        initialDelay: { seconds: 1 }
         frequency: { minutes: 30 }
         timeout: { minutes: 5 }
   locations:
