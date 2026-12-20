@@ -1,0 +1,53 @@
+# ServiceAccount somente-leitura usada pelo plugin Kubernetes do Backstage (ambiente local).
+apiVersion: v1
+kind: Namespace
+metadata: { name: backstage }
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: { name: backstage-reader, namespace: backstage }
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: backstage-reader-token
+  namespace: backstage
+  annotations: { kubernetes.io/service-account.name: backstage-reader }
+type: kubernetes.io/service-account-token
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata: { name: backstage-reader }
+rules:
+  - apiGroups: ['']
+    resources: [pods, pods/log, services, configmaps, limitranges, resourcequotas, replicationcontrollers, namespaces, nodes]
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [deployments, replicasets, statefulsets, daemonsets]
+    verbs: [get, list, watch]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [get, list, watch]
+  - apiGroups: [networking.k8s.io]
+    resources: [ingresses]
+    verbs: [get, list, watch]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [get, list, watch]
+  - apiGroups: [metrics.k8s.io]
+    resources: [pods]
+    verbs: [get, list]
+  # Recursos do IdP / Crossplane (XRs, objetos compostos)
+  - apiGroups: [idp.rodevops.io]
+    resources: ['*']
+    verbs: [get, list, watch]
+  - apiGroups: [kubernetes.m.crossplane.io]
+    resources: ['*']
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata: { name: backstage-reader }
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: backstage-reader }
+subjects:
+  - { kind: ServiceAccount, name: backstage-reader, namespace: backstage }

@@ -1,0 +1,13 @@
+apiVersion: idp.rodevops.io/v1alpha1
+kind: StorageBucket
+metadata:
+  name: logs-app
+  namespace: time-pagamentos
+  labels:
+    backstage.io/kubernetes-id: logs-app
+spec:
+  team: pagamentos
+  owner: RoDev-Ops
+  region: sa-east-1
+  versioning: true
+  publicAccess: false

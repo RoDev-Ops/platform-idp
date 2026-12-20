@@ -54,3 +54,35 @@ e2e-test-report/
 
 # Cache
 .cache/
+
+# --- Credenciais e segredos (não commitar) ---
+.env
+.env.*
+!.env.example
+*.env
+.envrc
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ed25519*
+kubeconfig
+kubeconfig.*
+*.kubeconfig
+.kube/
+*token*
+*secret*
+!**/secret-*.example.yaml
+*.secret.yaml
+*.secrets.yaml
+secrets/
+.git-credentials
+.npmrc
+.aws/
+credentials
+credentials.json
+service-account*.json
+*-key.json
+app-config.local.yaml
+app-config.*.local.yaml

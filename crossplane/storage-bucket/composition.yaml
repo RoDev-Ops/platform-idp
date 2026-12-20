@@ -1,0 +1,65 @@
+# Composition de TESTE (kind, sem AWS): o "bucket" é um ConfigMap que registra a configuração
+# que seria aplicada no S3. A versão real está em composition-aws.yaml.
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: storagebuckets.kubernetes.idp.rodevops.io
+  labels:
+    provider: kubernetes
+spec:
+  compositeTypeRef:
+    apiVersion: idp.rodevops.io/v1alpha1
+    kind: StorageBucket
+  mode: Pipeline
+  pipeline:
+    - step: render-bucket
+      functionRef:
+        name: function-go-templating
+      input:
+        apiVersion: gotemplating.fn.crossplane.io/v1beta1
+        kind: GoTemplate
+        source: Inline
+        inline:
+          template: |
+            {{- $xr := .observed.composite.resource }}
+            {{- $ns := $xr.metadata.namespace }}
+            {{- /* Nome do bucket: <namespace>-<nome-do-xr> */}}
+            {{- $name := printf "%s-%s" $ns $xr.metadata.name }}
+            {{- $public := $xr.spec.publicAccess | default false }}
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              name: {{ $name }}
+              namespace: {{ $ns }}
+              annotations:
+                {{ setResourceNameAnnotation "bucket" }}
+            spec:
+              providerConfigRef:
+                kind: ClusterProviderConfig
+                name: default
+              forProvider:
+                manifest:
+                  apiVersion: v1
+                  kind: ConfigMap
+                  metadata:
+                    name: bucket-{{ $name }}
+                    namespace: {{ $ns }}
+                    labels:
+                      team: {{ $xr.spec.team | quote }}
+                      backstage.io/kubernetes-id: {{ $xr.metadata.labels | default dict | dig "backstage.io/kubernetes-id" $xr.metadata.name | quote }}
+                  data:
+                    bucketName: {{ $name | quote }}
+                    region: {{ $xr.spec.region | quote }}
+                    encryption: "SSE-S3 (AES256)"
+                    publicAccess: {{ $public | quote }}
+                    versioning: {{ $xr.spec.versioning | default false | quote }}
+                    owner: {{ $xr.spec.owner | default "unknown" | quote }}
+            ---
+            apiVersion: {{ $xr.apiVersion }}
+            kind: {{ $xr.kind }}
+            status:
+              bucketName: {{ $name }}
+    - step: auto-ready
+      functionRef:
+        name: function-auto-ready

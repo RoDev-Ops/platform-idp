@@ -1,0 +1,93 @@
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: storagebuckets.aws.idp.rodevops.io
+  labels:
+    provider: aws
+spec:
+  compositeTypeRef:
+    apiVersion: idp.rodevops.io/v1alpha1
+    kind: StorageBucket
+  mode: Pipeline
+  pipeline:
+    - step: render-bucket
+      functionRef:
+        name: function-go-templating
+      input:
+        apiVersion: gotemplating.fn.crossplane.io/v1beta1
+        kind: GoTemplate
+        source: Inline
+        inline:
+          template: |
+            {{- $xr := .observed.composite.resource }}
+            {{- /* Nome globalmente único no S3: <namespace>-<nome-do-xr> */}}
+            {{- $name := printf "%s-%s" $xr.metadata.namespace $xr.metadata.name }}
+            {{- $public := $xr.spec.publicAccess | default false }}
+            ---
+            apiVersion: s3.aws.crossplane.io/v1beta1
+            kind: Bucket
+            metadata:
+              name: {{ $name }}
+              annotations:
+                {{ setResourceNameAnnotation "bucket" }}
+                crossplane.io/external-name: {{ $name }}
+            spec:
+              providerConfigRef:
+                name: default
+              forProvider:
+                locationConstraint: {{ $xr.spec.region }}
+                # Criptografia SSE-S3 sempre ligada (não configurável pelo usuário)
+                serverSideEncryptionConfiguration:
+                  rules:
+                    - applyServerSideEncryptionByDefault:
+                        sseAlgorithm: AES256
+                      bucketKeyEnabled: true
+                # Acesso público bloqueado, a menos que spec.publicAccess=true
+                publicAccessBlockConfiguration:
+                  blockPublicAcls: {{ not $public }}
+                  blockPublicPolicy: {{ not $public }}
+                  ignorePublicAcls: {{ not $public }}
+                  restrictPublicBuckets: {{ not $public }}
+                {{- if $xr.spec.versioning }}
+                versioningConfiguration:
+                  status: Enabled
+                {{- end }}
+                tagging:
+                  tagSet:
+                    - key: team
+                      value: {{ $xr.spec.team | quote }}
+                    - key: owner
+                      value: {{ $xr.spec.owner | default "unknown" | quote }}
+                    - key: managed-by
+                      value: crossplane
+            {{- if $public }}
+            ---
+            apiVersion: s3.aws.crossplane.io/v1alpha3
+            kind: BucketPolicy
+            metadata:
+              name: {{ $name }}-public-read
+              annotations:
+                {{ setResourceNameAnnotation "public-read-policy" }}
+            spec:
+              providerConfigRef:
+                name: default
+              forProvider:
+                bucketName: {{ $name }}
+                policy:
+                  version: "2012-10-17"
+                  statements:
+                    - sid: PublicRead
+                      effect: Allow
+                      principal:
+                        allowAnon: true
+                      action: ["s3:GetObject"]
+                      resource: ["arn:aws:s3:::{{ $name }}/*"]
+            {{- end }}
+            ---
+            apiVersion: {{ $xr.apiVersion }}
+            kind: {{ $xr.kind }}
+            status:
+              bucketName: {{ $name }}
+    - step: auto-ready
+      functionRef:
+        name: function-auto-ready

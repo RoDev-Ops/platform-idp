@@ -1,0 +1,50 @@
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: storagebuckets.idp.rodevops.io
+spec:
+  group: idp.rodevops.io
+  scope: Namespaced   # Crossplane 2.x: o XR vive num namespace (sem claims)
+  names:
+    kind: StorageBucket
+    plural: storagebuckets
+  versions:
+    - name: v1alpha1
+      served: true
+      referenceable: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [team, region]
+              properties:
+                team:
+                  type: string
+                  minLength: 2
+                  description: Time dono do bucket (vira tag e label).
+                owner:
+                  type: string
+                  description: Pessoa responsável (login do GitHub).
+                region:
+                  type: string
+                  enum: [us-east-1, us-west-2, sa-east-1]
+                  description: Região AWS do bucket.
+                publicAccess:
+                  type: boolean
+                  default: false
+                  description: >-
+                    Permite acesso público de leitura aos objetos. Por padrão o bucket
+                    bloqueia todo acesso público. Use com cuidado.
+                versioning:
+                  type: boolean
+                  default: false
+                  description: Habilita versionamento de objetos.
+            status:
+              type: object
+              properties:
+                bucketName:
+                  type: string
+                  description: Nome do bucket criado.

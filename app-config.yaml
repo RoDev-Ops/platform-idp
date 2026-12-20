@@ -1,5 +1,5 @@
 app:
-  title: Scaffolded Backstage App
+  title: Internal Developer Platform
   baseUrl: http://localhost:3000
 
   # Enable all packages by default, this will discover packages from packages/app/package.json
@@ -95,7 +95,7 @@ app:
               height: 4
 
 organization:
-  name: My Company
+  name: RoDev-Ops
 
 backend:
   # Used for enabling authentication, secret is shared by all backend plugins
@@ -162,8 +162,14 @@ techdocs:
 auth:
   # see https://backstage.io/docs/auth/ to learn about auth providers
   providers:
-    # See https://backstage.io/docs/auth/guest/provider
-    guest: {}
+    github:
+      development:
+        clientId: ${AUTH_GITHUB_CLIENT_ID}
+        clientSecret: ${AUTH_GITHUB_CLIENT_SECRET}
+        signIn:
+          resolvers:
+            # Só entra quem existe como User no catálogo (importado da org pelo provider github-org)
+            - resolver: usernameMatchingUserEntityName
   # see https://backstage.io/docs/ai/mcp-actions#client-id-metadata-documents
   # to learn more about client id metadata documents
   clientIdMetadataDocuments:
@@ -186,7 +192,20 @@ catalog:
     pullRequestBranchName: backstage-integration
   rules:
     - allow: [Component, System, API, Resource, Location]
+  providers:
+    githubOrg:
+      id: github
+      githubUrl: https://github.com
+      orgs: ['${GITHUB_ORG}']
+      schedule:
+        initialDelay: { seconds: 10 }
+        frequency: { minutes: 30 }
+        timeout: { minutes: 5 }
   locations:
+    # Serviços do IdP (XRs de exemplo)
+    - type: file
+      target: ../../catalog/logs-app.yaml
+
     # Local example data, file locations are relative to the backend process, typically `packages/backend`
     - type: file
       target: ../../examples/entities.yaml
@@ -197,11 +216,6 @@ catalog:
       rules:
         - allow: [Template]
 
-    # Local example organizational data
-    - type: file
-      target: ../../examples/org.yaml
-      rules:
-        - allow: [User, Group]
 
     ## Uncomment these lines to add more example data
     # - type: url
@@ -215,6 +229,20 @@ catalog:
 
 kubernetes:
   # see https://backstage.io/docs/features/kubernetes/configuration for kubernetes configuration options
+  serviceLocatorMethod:
+    type: multiTenant
+  clusterLocatorMethods:
+    - type: config
+      clusters:
+        - name: platform
+          url: ${K8S_URL}
+          authProvider: serviceAccount
+          serviceAccountToken: ${K8S_SA_TOKEN}
+          skipTLSVerify: true # só no kind local; em produção use caData
+  customResources:
+    - group: idp.rodevops.io
+      apiVersion: v1alpha1
+      plural: storagebuckets
 
 # see https://backstage.io/docs/permissions/getting-started for more on the permission framework
 permission:
