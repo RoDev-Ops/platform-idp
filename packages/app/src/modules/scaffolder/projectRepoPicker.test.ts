@@ -1,6 +1,11 @@
 import { Entity } from '@backstage/catalog-model';
 import { projectRepoPickerValidation } from './ProjectRepoPicker';
 import {
+  clearRepoAvailabilityCache,
+  markRepoAvailability,
+  serviceRepoFieldValidation,
+} from './ServiceRepoField';
+import {
   GitHubRepoApiItem,
   buildProjectRepoOptions,
   clearVerifiedReposCache,
@@ -180,5 +185,59 @@ describe('ProjectRepoPicker helpers & validation', () => {
         'github.com?owner=Platform-Engineering-Project&repo=go-test-api',
       ),
     ).toEqual([]);
+  });
+});
+
+describe('ServiceRepoField validation', () => {
+  afterEach(() => {
+    clearRepoAvailabilityCache();
+  });
+
+  it('enforces repository name equal to service name and blocks already-taken repos', () => {
+    const run = (value: string, serviceName: string) => {
+      const errors: string[] = [];
+      serviceRepoFieldValidation(
+        value,
+        { addError: msg => errors.push(msg) },
+        {
+          formData: { name: serviceName },
+          uiSchema: {
+            'ui:options': {
+              host: 'github.com',
+              owner: 'Platform-Engineering-Project',
+              serviceNameField: 'name',
+            },
+          },
+        },
+      );
+      return errors;
+    };
+
+    expect(
+      run(
+        'github.com?owner=Platform-Engineering-Project&repo=orders-api',
+        'orders-api',
+      ),
+    ).toEqual([]);
+
+    expect(
+      run(
+        'github.com?owner=Platform-Engineering-Project&repo=different-name',
+        'orders-api',
+      ),
+    ).toHaveLength(1);
+
+    markRepoAvailability(
+      'github.com',
+      'Platform-Engineering-Project',
+      'orders-api',
+      true,
+    );
+    expect(
+      run(
+        'github.com?owner=Platform-Engineering-Project&repo=orders-api',
+        'orders-api',
+      ),
+    ).toHaveLength(1);
   });
 });

@@ -5,8 +5,9 @@ metadata:
   title: Storage Bucket (Crossplane)
   description: >-
     Aloca um StorageBucket (Crossplane) dentro de um repositório de projeto
-    existente na organização Platform-Engineering-Project via Pull Request. Após
-    o merge, o Argo CD descobre e provisiona o recurso automaticamente no cluster
+    existente na organização Platform-Engineering-Project via Pull Request. O
+    namespace Kubernetes é derivado automaticamente do nome do repositório do
+    serviço. Após o merge, o Argo CD descobre e provisiona o recurso no cluster
     e o Backstage o importa no catálogo.
   tags:
     - crossplane
@@ -28,9 +29,9 @@ spec:
           type: string
           description: >-
             Selecione um projeto real existente na organização
-            Platform-Engineering-Project (comece a digitar para filtrar). O Pull
-            Request será aberto com suas credenciais GitHub apenas em
-            repositórios aos quais você tem permissão de escrita.
+            Platform-Engineering-Project (comece a digitar para filtrar). O
+            namespace Kubernetes do recurso será automaticamente o nome deste
+            repositório/serviço.
           ui:field: ProjectRepoPicker
           ui:options:
             host: github.com
@@ -49,7 +50,6 @@ spec:
     - title: Configuração do Bucket
       required:
         - name
-        - namespace
         - team
         - region
       properties:
@@ -61,17 +61,8 @@ spec:
           pattern: '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'
           description: >-
             Identificador do StorageBucket (minúsculas, números e hífen). O nome
-            final do bucket no S3 será <namespace>-<nome>.
+            final do bucket no S3 será <nome-do-serviço>-<nome>.
           ui:autofocus: true
-        namespace:
-          title: Namespace Kubernetes
-          type: string
-          minLength: 2
-          maxLength: 32
-          pattern: '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'
-          description: >-
-            Namespace do cluster onde o XR será criado (ex.: time-pagamentos).
-            O Argo CD cria o namespace automaticamente caso ainda não exista.
         team:
           title: Time
           type: string
@@ -152,13 +143,13 @@ spec:
       action: fetch:template
       input:
         url: ./skeleton/xr
-        targetPath: crossplane/resources/${{ parameters.namespace }}/storage-buckets/${{ parameters.name }}
+        targetPath: crossplane/resources/${{ (parameters.repoUrl | parseRepoUrl).repo | lower }}/storage-buckets/${{ parameters.name }}
         trimBlocks: true
         lstripBlocks: true
         values:
           name: ${{ parameters.name }}
-          namespace: ${{ parameters.namespace }}
-          bucketName: ${{ parameters.namespace }}-${{ parameters.name }}
+          namespace: ${{ (parameters.repoUrl | parseRepoUrl).repo | lower }}
+          bucketName: ${{ (parameters.repoUrl | parseRepoUrl).repo | lower }}-${{ parameters.name }}
           team: ${{ parameters.team }}
           ownerLogin: ${{ user.entity.metadata.annotations['github.com/user-login'] or user.entity.metadata.name or parameters.owner }}
           region: ${{ parameters.region }}
@@ -170,31 +161,31 @@ spec:
       action: fetch:template
       input:
         url: ./skeleton/catalog
-        targetPath: catalog/resources/${{ parameters.namespace }}/${{ parameters.name }}
+        targetPath: catalog/resources/${{ (parameters.repoUrl | parseRepoUrl).repo | lower }}/${{ parameters.name }}
         trimBlocks: true
         lstripBlocks: true
         values:
           name: ${{ parameters.name }}
-          namespace: ${{ parameters.namespace }}
-          bucketName: ${{ parameters.namespace }}-${{ parameters.name }}
+          namespace: ${{ (parameters.repoUrl | parseRepoUrl).repo | lower }}
+          bucketName: ${{ (parameters.repoUrl | parseRepoUrl).repo | lower }}-${{ parameters.name }}
           team: ${{ parameters.team }}
           description: ${{ parameters.description or ('Bucket S3 do time ' + parameters.team + ' (' + parameters.region + ') provisionado via Crossplane.') }}
           region: ${{ parameters.region }}
           owner: ${{ parameters.owner }}
           system: ${{ parameters.system }}
           dependencyOf: ${{ parameters.dependencyOf }}
-          xrPath: crossplane/resources/${{ parameters.namespace }}/storage-buckets/${{ parameters.name }}/storage-bucket.yaml
-          catalogPath: catalog/resources/${{ parameters.namespace }}/${{ parameters.name }}/catalog-info.yaml
+          xrPath: crossplane/resources/${{ (parameters.repoUrl | parseRepoUrl).repo | lower }}/storage-buckets/${{ parameters.name }}/storage-bucket.yaml
+          catalogPath: catalog/resources/${{ (parameters.repoUrl | parseRepoUrl).repo | lower }}/${{ parameters.name }}/catalog-info.yaml
 
     - id: publish-pr
       name: Abrir Pull Request no repositório do projeto
       action: publish:github:pull-request
       input:
         repoUrl: ${{ parameters.repoUrl }}
-        branchName: idp/storage-bucket-${{ parameters.namespace }}-${{ parameters.name }}
+        branchName: idp/storage-bucket-${{ (parameters.repoUrl | parseRepoUrl).repo | lower }}-${{ parameters.name }}
         targetBranchName: ${{ parameters.targetBranch }}
-        title: "feat(infra): alocar StorageBucket ${{ parameters.namespace }}-${{ parameters.name }}"
-        commitMessage: "feat(infra): adicionar StorageBucket ${{ parameters.namespace }}-${{ parameters.name }}"
+        title: "feat(infra): alocar StorageBucket ${{ (parameters.repoUrl | parseRepoUrl).repo | lower }}-${{ parameters.name }}"
+        commitMessage: "feat(infra): adicionar StorageBucket ${{ (parameters.repoUrl | parseRepoUrl).repo | lower }}-${{ parameters.name }}"
         update: true
         token: ${{ secrets.USER_OAUTH_TOKEN }}
         description: |
@@ -204,8 +195,8 @@ spec:
 
           | Campo | Valor |
           | --- | --- |
-          | **Bucket (S3)** | `${{ parameters.namespace }}-${{ parameters.name }}` |
-          | **Namespace K8s** | `${{ parameters.namespace }}` |
+          | **Bucket (S3)** | `${{ (parameters.repoUrl | parseRepoUrl).repo | lower }}-${{ parameters.name }}` |
+          | **Namespace K8s (= Serviço)** | `${{ (parameters.repoUrl | parseRepoUrl).repo | lower }}` |
           | **Time** | `${{ parameters.team }}` |
           | **Região** | `${{ parameters.region }}` |
           | **Versionamento** | `${{ parameters.versioning }}` |
@@ -213,11 +204,11 @@ spec:
           | **Owner (Catálogo)** | `${{ parameters.owner }}` |
 
           ### Arquivos incluídos
-          - `crossplane/resources/${{ parameters.namespace }}/storage-buckets/${{ parameters.name }}/storage-bucket.yaml` (XR Crossplane)
-          - `catalog/resources/${{ parameters.namespace }}/${{ parameters.name }}/catalog-info.yaml` (Entidade `Resource` do Backstage)
+          - `crossplane/resources/${{ (parameters.repoUrl | parseRepoUrl).repo | lower }}/storage-buckets/${{ parameters.name }}/storage-bucket.yaml` (XR Crossplane)
+          - `catalog/resources/${{ (parameters.repoUrl | parseRepoUrl).repo | lower }}/${{ parameters.name }}/catalog-info.yaml` (Entidade `Resource` do Backstage)
 
           > Após aprovação e merge deste PR na branch padrão:
-          > 1. O **Argo CD** (`ApplicationSet: idp-infra-resources`) detectará `crossplane/resources/${{ parameters.namespace }}` e aplicará o `StorageBucket` no cluster (criando o namespace se necessário).
+          > 1. O **Argo CD** (`ApplicationSet: idp-infra-resources`) detectará `crossplane/resources/${{ (parameters.repoUrl | parseRepoUrl).repo | lower }}` e aplicará o `StorageBucket` no cluster (criando o namespace se necessário).
           > 2. O **Crossplane** provisionará o recurso automaticamente.
           > 3. O **Backstage** importará o `Resource` no catálogo e exibirá o status na aba **Kubernetes**.
 
@@ -228,19 +219,19 @@ spec:
         recipients: entity
         entityRefs:
           - group:default/platform-admins
-        title: "Revisão de PR (Infra): StorageBucket ${{ parameters.namespace }}-${{ parameters.name }}"
+        title: "Revisão de PR (Infra): StorageBucket ${{ (parameters.repoUrl | parseRepoUrl).repo | lower }}-${{ parameters.name }}"
         info: >-
           ${{ user.entity.metadata.annotations['github.com/user-login'] or user.entity.metadata.name or parameters.owner }}
           solicitou a alocação do recurso de infraestrutura StorageBucket
-          "${{ parameters.namespace }}-${{ parameters.name }}" no repositório
-          ${{ parameters.repoUrl | projectSlug }} (região ${{ parameters.region }},
-          acesso público: ${{ parameters.publicAccess }}).
+          "${{ (parameters.repoUrl | parseRepoUrl).repo | lower }}-${{ parameters.name }}" no repositório
+          ${{ parameters.repoUrl | projectSlug }} (namespace ${{ (parameters.repoUrl | parseRepoUrl).repo | lower }},
+          região ${{ parameters.region }}, acesso público: ${{ parameters.publicAccess }}).
           Revise o Pull Request #${{ steps['publish-pr'].output.pullRequestNumber }}
           para fazer merge ou recusar.
         link: ${{ steps['publish-pr'].output.remoteUrl }}
         severity: high
         topic: infra-pr-approval
-        scope: infra-pr-create-${{ parameters.namespace }}-${{ parameters.name }}
+        scope: infra-pr-create-${{ (parameters.repoUrl | parseRepoUrl).repo | lower }}-${{ parameters.name }}
         optional: true
 
   output:
