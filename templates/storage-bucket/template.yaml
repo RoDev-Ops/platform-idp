@@ -27,18 +27,16 @@ spec:
           title: Repositório do projeto
           type: string
           description: >-
-            Selecione o repositório existente do seu projeto na org
-            Platform-Engineering-Project. O Pull Request será aberto usando suas
-            credenciais GitHub (apenas repositórios aos quais você tem acesso).
-          ui:field: RepoUrlPicker
+            Selecione um projeto real existente na organização
+            Platform-Engineering-Project (comece a digitar para filtrar). O Pull
+            Request será aberto com suas credenciais GitHub apenas em
+            repositórios aos quais você tem permissão de escrita.
+          ui:field: ProjectRepoPicker
           ui:options:
-            allowedHosts:
-              - github.com
-            allowedOwners:
-              - Platform-Engineering-Project
-            ownerLabel: Organização
-            repoLabel: Repositório do projeto
-            repoDescription: Nome do repositório existente onde o bucket será alocado
+            host: github.com
+            owner: Platform-Engineering-Project
+            excludedRepos:
+              - idp-templates
             requestUserCredentials:
               secretsKey: USER_OAUTH_TOKEN
         targetBranch:

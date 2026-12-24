@@ -1,0 +1,258 @@
+import { Entity } from '@backstage/catalog-model';
+
+export interface GitHubRepoApiItem {
+  id: number;
+  name: string;
+  full_name: string;
+  description: string | null;
+  private: boolean;
+  archived?: boolean;
+  disabled?: boolean;
+  language?: string | null;
+  topics?: string[];
+  default_branch?: string;
+  updated_at?: string;
+  permissions?: {
+    admin?: boolean;
+    maintain?: boolean;
+    push?: boolean;
+    triage?: boolean;
+    pull?: boolean;
+  };
+}
+
+export interface ProjectRepoOption {
+  name: string;
+  fullName: string;
+  description: string;
+  isPrivate: boolean;
+  language?: string;
+  topics: string[];
+  defaultBranch?: string;
+  inCatalog: boolean;
+  catalogStack?: string;
+  catalogTitle?: string;
+}
+
+export const DEFAULT_EXCLUDED_REPOS = ['idp-templates'];
+export const DEFAULT_EXCLUDED_TOPICS = ['idp-templates', 'platform-templates'];
+
+const verifiedReposCache = new Map<string, Set<string>>();
+
+export function getVerifiedCacheKey(host: string, owner: string): string {
+  return `${host.toLowerCase()}::${owner.toLowerCase()}`;
+}
+
+export function setVerifiedRepos(
+  host: string,
+  owner: string,
+  repoNames: string[],
+): void {
+  verifiedReposCache.set(
+    getVerifiedCacheKey(host, owner),
+    new Set(repoNames.map(name => name.toLowerCase())),
+  );
+}
+
+export function getVerifiedRepos(
+  host: string,
+  owner: string,
+): Set<string> | undefined {
+  return verifiedReposCache.get(getVerifiedCacheKey(host, owner));
+}
+
+export function clearVerifiedReposCache(): void {
+  verifiedReposCache.clear();
+}
+
+export function formatProjectRepoUrl(
+  host: string,
+  owner: string,
+  repo: string,
+): string {
+  const params = new URLSearchParams({ owner, repo });
+  return `${host}?${params.toString()}`;
+}
+
+export function parseProjectRepoUrl(value?: string): {
+  host: string;
+  owner: string;
+  repo: string;
+} | null {
+  if (!value || !value.trim()) {
+    return null;
+  }
+  try {
+    const url = new URL(`https://${value}`);
+    const host = url.host;
+    const owner = url.searchParams.get('owner') ?? '';
+    const repo = url.searchParams.get('repo') ?? '';
+    if (!host || !owner || !repo) {
+      return null;
+    }
+    return { host, owner, repo };
+  } catch {
+    return null;
+  }
+}
+
+export function indexCatalogComponentsBySlug(
+  entities: Entity[],
+): Map<string, { title: string; stack?: string }> {
+  const index = new Map<string, { title: string; stack?: string }>();
+  for (const entity of entities) {
+    const slug = entity.metadata.annotations?.['github.com/project-slug'];
+    if (!slug) {
+      continue;
+    }
+    const stack =
+      entity.metadata.annotations?.['idp.rodevops.io/stack'] ??
+      (typeof entity.spec?.type === 'string' ? entity.spec.type : undefined);
+    index.set(slug.toLowerCase(), {
+      title: entity.metadata.title ?? entity.metadata.name,
+      stack,
+    });
+  }
+  return index;
+}
+
+export function buildProjectRepoOptions(params: {
+  repos: GitHubRepoApiItem[];
+  catalogEntities?: Entity[];
+  excludedRepos?: string[];
+  excludedTopics?: string[];
+  onlyCatalogComponents?: boolean;
+}): ProjectRepoOption[] {
+  const excludedRepos = new Set(
+    (params.excludedRepos ?? DEFAULT_EXCLUDED_REPOS).map(r => r.toLowerCase()),
+  );
+  const excludedTopics = new Set(
+    (params.excludedTopics ?? DEFAULT_EXCLUDED_TOPICS).map(t =>
+      t.toLowerCase(),
+    ),
+  );
+  const catalogIndex = indexCatalogComponentsBySlug(
+    params.catalogEntities ?? [],
+  );
+
+  const options: ProjectRepoOption[] = [];
+
+  for (const repo of params.repos) {
+    if (repo.archived || repo.disabled) {
+      continue;
+    }
+    if (repo.permissions && repo.permissions.push === false) {
+      continue;
+    }
+    if (excludedRepos.has(repo.name.toLowerCase())) {
+      continue;
+    }
+    const topics = repo.topics ?? [];
+    if (topics.some(t => excludedTopics.has(t.toLowerCase()))) {
+      continue;
+    }
+
+    const catalogMatch = catalogIndex.get(repo.full_name.toLowerCase());
+    if (params.onlyCatalogComponents && !catalogMatch) {
+      continue;
+    }
+
+    options.push({
+      name: repo.name,
+      fullName: repo.full_name,
+      description: repo.description ?? '',
+      isPrivate: repo.private,
+      language: repo.language ?? undefined,
+      topics,
+      defaultBranch: repo.default_branch,
+      inCatalog: Boolean(catalogMatch),
+      catalogStack: catalogMatch?.stack,
+      catalogTitle: catalogMatch?.title,
+    });
+  }
+
+  return options.sort((a, b) => {
+    if (a.inCatalog !== b.inCatalog) {
+      return a.inCatalog ? -1 : 1;
+    }
+    return a.name.localeCompare(b.name);
+  });
+}
+
+export function matchesRepoQuery(
+  option: ProjectRepoOption,
+  rawQuery: string,
+): boolean {
+  const query = rawQuery.trim().toLowerCase();
+  if (!query) {
+    return true;
+  }
+
+  const haystacks = [
+    option.name,
+    option.description,
+    option.language ?? '',
+    option.catalogStack ?? '',
+    option.catalogTitle ?? '',
+    ...option.topics,
+  ];
+  return haystacks.some(item => item.toLowerCase().includes(query));
+}
+
+function parseNextLink(linkHeader: string | null): string | null {
+  if (!linkHeader) {
+    return null;
+  }
+  const parts = linkHeader.split(',');
+  for (const part of parts) {
+    const match = part.match(/<([^>]+)>;\s*rel="next"/);
+    if (match) {
+      return match[1];
+    }
+  }
+  return null;
+}
+
+export async function fetchGitHubOrgRepos(params: {
+  owner: string;
+  token: string;
+  apiBaseUrl?: string;
+  maxPages?: number;
+  signal?: AbortSignal;
+}): Promise<GitHubRepoApiItem[]> {
+  const apiBase = (params.apiBaseUrl ?? 'https://api.github.com').replace(
+    /\/+$/,
+    '',
+  );
+  const maxPages = params.maxPages ?? 5;
+  const collected: GitHubRepoApiItem[] = [];
+
+  let nextUrl: string | null =
+    `${apiBase}/orgs/${encodeURIComponent(params.owner)}/repos?per_page=100&sort=updated&type=all`;
+  let page = 0;
+
+  while (nextUrl && page < maxPages) {
+    page += 1;
+    const response = await fetch(nextUrl, {
+      headers: {
+        Authorization: `Bearer ${params.token}`,
+        Accept: 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28',
+      },
+      signal: params.signal,
+    });
+
+    if (!response.ok) {
+      const detail = await response.text().catch(() => '');
+      throw new Error(
+        `Falha ao listar repositórios de ${params.owner} no GitHub (HTTP ${response.status})${detail ? `: ${detail.slice(0, 160)}` : ''}`,
+      );
+    }
+
+    const batch = (await response.json()) as GitHubRepoApiItem[];
+    collected.push(...batch);
+    nextUrl = parseNextLink(response.headers.get('link'));
+  }
+
+  return collected;
+}

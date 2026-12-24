@@ -1,0 +1,184 @@
+import { Entity } from '@backstage/catalog-model';
+import { projectRepoPickerValidation } from './ProjectRepoPicker';
+import {
+  GitHubRepoApiItem,
+  buildProjectRepoOptions,
+  clearVerifiedReposCache,
+  formatProjectRepoUrl,
+  matchesRepoQuery,
+  parseProjectRepoUrl,
+  setVerifiedRepos,
+} from './projectRepoUtils';
+
+const sampleRepos: GitHubRepoApiItem[] = [
+  {
+    id: 1,
+    name: 'idp-templates',
+    full_name: 'Platform-Engineering-Project/idp-templates',
+    description: 'Golden paths monorepo',
+    private: true,
+    archived: false,
+    permissions: { push: true },
+  },
+  {
+    id: 2,
+    name: 'test-bucket-repo',
+    full_name: 'Platform-Engineering-Project/test-bucket-repo',
+    description: 'Legacy bucket test project',
+    private: true,
+    archived: false,
+    permissions: { push: true },
+  },
+  {
+    id: 3,
+    name: 'go-test-api',
+    full_name: 'Platform-Engineering-Project/go-test-api',
+    description: 'Orders service in Go',
+    private: true,
+    archived: false,
+    language: 'Go',
+    topics: ['idp', 'golang', 'gin'],
+    permissions: { push: true },
+  },
+  {
+    id: 4,
+    name: 'archived-app',
+    full_name: 'Platform-Engineering-Project/archived-app',
+    description: 'Old service',
+    private: true,
+    archived: true,
+    permissions: { push: true },
+  },
+  {
+    id: 5,
+    name: 'readonly-repo',
+    full_name: 'Platform-Engineering-Project/readonly-repo',
+    description: 'No write access',
+    private: true,
+    archived: false,
+    permissions: { pull: true, push: false },
+  },
+];
+
+const sampleCatalogEntities: Entity[] = [
+  {
+    apiVersion: 'backstage.io/v1alpha1',
+    kind: 'Component',
+    metadata: {
+      name: 'go-test-api',
+      title: 'Go Test API',
+      annotations: {
+        'github.com/project-slug': 'Platform-Engineering-Project/go-test-api',
+        'idp.rodevops.io/stack': 'go-gin',
+      },
+    },
+    spec: {
+      type: 'service',
+      owner: 'user:default/rodev-ops',
+    },
+  },
+];
+
+describe('ProjectRepoPicker helpers & validation', () => {
+  afterEach(() => {
+    clearVerifiedReposCache();
+  });
+
+  it('filters out platform repos, archived repos and read-only repos, sorting catalog components first', () => {
+    const options = buildProjectRepoOptions({
+      repos: sampleRepos,
+      catalogEntities: sampleCatalogEntities,
+    });
+
+    expect(options.map(o => o.name)).toEqual([
+      'go-test-api',
+      'test-bucket-repo',
+    ]);
+    expect(options[0].inCatalog).toBe(true);
+    expect(options[0].catalogStack).toBe('go-gin');
+    expect(options[1].inCatalog).toBe(false);
+  });
+
+  it('supports restricting strictly to catalog components when onlyCatalogComponents is true', () => {
+    const options = buildProjectRepoOptions({
+      repos: sampleRepos,
+      catalogEntities: sampleCatalogEntities,
+      onlyCatalogComponents: true,
+    });
+
+    expect(options.map(o => o.name)).toEqual(['go-test-api']);
+  });
+
+  it('matches search queries across name, description, stack and topics', () => {
+    const options = buildProjectRepoOptions({
+      repos: sampleRepos,
+      catalogEntities: sampleCatalogEntities,
+    });
+
+    expect(matchesRepoQuery(options[0], 'go-test')).toBe(true);
+    expect(matchesRepoQuery(options[0], 'go-gin')).toBe(true);
+    expect(matchesRepoQuery(options[0], 'orders')).toBe(true);
+    expect(matchesRepoQuery(options[0], 'python')).toBe(false);
+  });
+
+  it('formats and parses Backstage repoUrl values cleanly', () => {
+    const formatted = formatProjectRepoUrl(
+      'github.com',
+      'Platform-Engineering-Project',
+      'go-test-api',
+    );
+    expect(formatted).toBe(
+      'github.com?owner=Platform-Engineering-Project&repo=go-test-api',
+    );
+    expect(parseProjectRepoUrl(formatted)).toEqual({
+      host: 'github.com',
+      owner: 'Platform-Engineering-Project',
+      repo: 'go-test-api',
+    });
+  });
+
+  it('validates real project repositories and rejects non-existent or platform repos', () => {
+    setVerifiedRepos('github.com', 'Platform-Engineering-Project', [
+      'go-test-api',
+      'test-bucket-repo',
+    ]);
+
+    const runValidation = (value: string) => {
+      const errors: string[] = [];
+      projectRepoPickerValidation(
+        value,
+        { addError: msg => errors.push(msg) },
+        {
+          uiSchema: {
+            'ui:options': {
+              host: 'github.com',
+              owner: 'Platform-Engineering-Project',
+              excludedRepos: ['idp-templates'],
+            },
+          },
+        },
+      );
+      return errors;
+    };
+
+    expect(runValidation('')).toHaveLength(1);
+    expect(
+      runValidation(
+        'github.com?owner=Platform-Engineering-Project&repo=idp-templates',
+      ),
+    ).toHaveLength(1);
+    expect(
+      runValidation(
+        'github.com?owner=Platform-Engineering-Project&repo=fake-repo',
+      ),
+    ).toHaveLength(1);
+    expect(
+      runValidation('github.com?owner=other-org&repo=go-test-api'),
+    ).toHaveLength(1);
+    expect(
+      runValidation(
+        'github.com?owner=Platform-Engineering-Project&repo=go-test-api',
+      ),
+    ).toEqual([]);
+  });
+});

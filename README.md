@@ -50,6 +50,7 @@ Dev no Backstage (OAuth GitHub restrito à org)
 │   ├── infra/                              # Tela /infra agrupada por tipo + exclusão GitOps
 │   ├── k8s-dashboard/                      # Tela /kubernetes (Pods, Deployments, alertas e logs)
 │   ├── nav/                                # Menu lateral (Home, Catálogo, Infraestrutura, Kubernetes, Create)
+│   ├── scaffolder/                         # Campo customizado ProjectRepoPicker (dropdown de projetos reais)
 │   └── theme/                              # Tema Dark Blue customizado (MUI + Backstage UI)
 ├── templates/storage-bucket/               # Cópia legada (fonte oficial centralizada em ../idp-templates)
 ├── crossplane/
@@ -146,7 +147,7 @@ Todos os Software Templates da plataforma são versionados no monorepo irmão `.
 | --- | --- | --- | --- |
 | **Next.js (React + TypeScript)** | `templates/nextjs-app` | `website` | Next.js 15 (`output: 'standalone'`), React 19, `pg`/`mysql2`, testes `node:test` + `tsx` |
 | **Python + FastAPI** | `templates/python-fastapi` | `service` | Python 3.12, FastAPI, SQLAlchemy 2 (`psycopg`/`pymysql`), `pytest` + `ruff` |
-| **Golang + Gin** | `templates/go-gin` | `service` | Go 1.23, *Standard Go Project Layout*, `pgx`/`go-sql-driver/mysql`, *graceful shutdown* |
+| **Golang + Gin** | `templates/go-gin` | `service` | Go 1.25, *Standard Go Project Layout*, `pgx`/`go-sql-driver/mysql`, *graceful shutdown* |
 | **Java 21 + Spring Boot 3** | `templates/java-spring` | `service` | Spring Boot 3.4, Maven, conversão automática de `DATABASE_URL` URI → HikariCP JDBC, MockMvc |
 | **Storage Bucket (Crossplane)** | `templates/storage-bucket` | `infrastructure` | Aloca `StorageBucket` via PR em repositório existente com `USER_OAUTH_TOKEN` |
 
@@ -155,7 +156,7 @@ Cada aplicação criada pelos 4 templates nasce pronta para futuros deploys auto
 - **Porta HTTP:** `PORT` (padrão `8080`, bind `0.0.0.0`).
 - **Probes:** `GET /health` (liveness, sempre `200 OK`) e `GET /ready` (readiness, executa `SELECT 1` via `DATABASE_URL` com timeout de 2s → `200` ou `503`, ou `200` quando `database=none`).
 - **Container & Dev Local:** `Dockerfile` multi-stage não-root com `HEALTHCHECK`, `.dockerignore`, `.env.example` e `docker-compose.yml`.
-- **Metadados & Governança:** `catalog-info.yaml` (`idp.rodevops.io/stack`, `database`, `deploy-target`, `deploy-manifest`), `deploy/idp-app.yaml` declarativo, `.github/workflows/ci.yml` e `.github/workflows/pr-guard.yml` (`RoDev-Ops/validator-bot@v1`).
+- **Metadados, CI/CD & Governança:** `catalog-info.yaml` (`idp.rodevops.io/stack`, `database`, `deploy-target`, `deploy-manifest`), `deploy/idp-app.yaml` declarativo, `.github/workflows/ci-cd.yml` (testes/lint, *smoke test* `/health`, scan Trivy, push GHCR e atualização GitOps de `deploy/idp-app.yaml`) e `.github/workflows/pr-guard.yml` (`RoDev-Ops/validator-bot@v1`).
 
 ### Solicitar Recurso (`Create → Storage Bucket (Crossplane)`)
 - **Template:** `idp-templates/templates/storage-bucket/template.yaml`.
@@ -287,5 +288,5 @@ kyverno test policies/
 
 Para adicionar um novo recurso de infraestrutura (ex.: `PostgresDatabase`, `RedisCache`, `SqsQueue`):
 1. Crie o XRD + Composition no API group **`idp.rodevops.io/v1alpha1`** (`scope: Namespaced`).
-2. Crie o Software Template em `idp-templates/templates/<recurso>/` gravando o XR em `crossplane/resources/<namespace>/<tipo>/<nome>/` e o `Resource` em `catalog/resources/<namespace>/<nome>/catalog-info.yaml` (com `idp.rodevops.io/xr-path` e `idp.rodevops.io/catalog-path`).
+2. Crie o Software Template em `idp-templates/templates/<recurso>/` usando `ui:field: ProjectRepoPicker` (dropdown pesquisável restrita a projetos reais) e gravando o XR em `crossplane/resources/<namespace>/<tipo>/<nome>/` e o `Resource` em `catalog/resources/<namespace>/<nome>/catalog-info.yaml` (com `idp.rodevops.io/xr-path` e `idp.rodevops.io/catalog-path`).
 3. **Nenhuma mudança é necessária** no Argo CD (`ApplicationSet` + `AppProject`) nem na tela **Infraestrutura** (`/infra`): ambos descobrem, agrupam por tipo, sincronizam e suportam exclusão GitOps automaticamente.
