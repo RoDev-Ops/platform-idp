@@ -190,7 +190,7 @@ catalog:
     entityFilename: catalog-info.yaml
     pullRequestBranchName: backstage-integration
   rules:
-    - allow: [Component, System, API, Resource, Location, Template]
+    - allow: [Component, System, Domain, API, Resource, Location, Template]
   providers:
     github:
       idpTemplates:
@@ -240,10 +240,8 @@ catalog:
 
     # Software Templates oficiais são descobertos automaticamente pelo provider
     # catalog.providers.github.idpTemplates (repositório Platform-Engineering-Project/idp-templates).
-
-    # Local example data, file locations are relative to the backend process, typically `packages/backend`
-    - type: file
-      target: ../../examples/entities.yaml
+    # Systems e Resources self-service são descobertos por catalog.providers.github.idpResources
+    # (/catalog/**/catalog-info.yaml).
 
 
     ## Uncomment these lines to add more example data

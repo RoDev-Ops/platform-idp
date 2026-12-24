@@ -151,7 +151,8 @@ Todos os Software Templates da plataforma são versionados no monorepo irmão `.
 | **Python + FastAPI** | `templates/python-fastapi` | `service` | Python 3.12, FastAPI, SQLAlchemy 2 (`psycopg`/`pymysql`), `pytest` + `ruff` |
 | **Golang + Gin** | `templates/go-gin` | `service` | Go 1.25, *Standard Go Project Layout*, `pgx`/`go-sql-driver/mysql`, *graceful shutdown* |
 | **Java 21 + Spring Boot 3** | `templates/java-spring` | `service` | Spring Boot 3.4, Maven, conversão automática de `DATABASE_URL` URI → HikariCP JDBC, MockMvc |
-| **Storage Bucket (Crossplane)** | `templates/storage-bucket` | `infrastructure` | Aloca `StorageBucket` via PR em repositório existente com `USER_OAUTH_TOKEN` |
+| **Storage Bucket (Crossplane)** | `templates/storage-bucket` | `infrastructure` | Aloca `StorageBucket` via PR em repositório existente com `ProjectRepoPicker` e notificação aos Platform Admins |
+| **Novo System (Catálogo)** | `templates/system` | `governance` | Cadastra `kind: System` 100% self-service via PR em `idp-templates/catalog/systems/` com notificação aos Platform Admins |
 
 #### Contrato Unificado das Aplicações (Preparado para Argo CD + Crossplane)
 Cada aplicação criada pelos 4 templates nasce pronta para futuros deploys automatizados em **Kubernetes**, **AWS ECS** e **Google Cloud Run**:
