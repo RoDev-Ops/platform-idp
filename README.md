@@ -48,7 +48,8 @@ Dev no Backstage (OAuth GitHub restrito à org)
 │   ├── auth/                               # Login exclusivo via GitHub OAuth (sem guest)
 │   ├── home/                               # Página inicial customizada
 │   ├── infra/                              # Tela /infra agrupada por tipo + exclusão GitOps
-│   └── nav/                                # Menu lateral (Home, Catálogo, Infraestrutura, Create)
+│   ├── k8s-dashboard/                      # Tela /kubernetes (Pods, Deployments, alertas e logs)
+│   └── nav/                                # Menu lateral (Home, Catálogo, Infraestrutura, Kubernetes, Create)
 ├── templates/storage-bucket/               # Software Template self-service de StorageBucket
 │   ├── template.yaml
 │   └── skeleton/
@@ -159,6 +160,11 @@ Acesse **`http://localhost:3000`**.
 - **Exclusão GitOps:** o botão de lixeira abre um modal de confirmação (exigindo digitar o nome do recurso) e remove o XR + `catalog-info.yaml` em um único commit atômico via API GitHub usando o OAuth do usuário logado, em dois modos:
   1. **Pull Request GitOps (Recomendado):** abre PR de remoção; ao mergear, o Argo CD faz `prune` do XR no cluster, o Crossplane apaga o bucket real e o Backstage limpa o catálogo.
   2. **Commit direto na branch padrão:** remove direto na branch principal (útil para testes sem branch protection).
+
+### Tela Kubernetes (`/kubernetes`)
+- Implementada em `packages/app/src/modules/k8s-dashboard/` e exibida na barra lateral como **Kubernetes**.
+- Consome diretamente o proxy autenticado do `@backstage/plugin-kubernetes-backend` (`/api/kubernetes/clusters` e `/api/kubernetes/proxy/*`) usando o ServiceAccount somente-leitura `backstage-reader` (incluindo leitura de `pods`, `pods/log`, `deployments`, `namespaces`, `nodes` e `events`).
+- Exibe cards de saúde do cluster, painel destacado para pods em **`CrashLoopBackOff`**, **`ImagePullBackOff`**, **`OOMKilled`**, **`NotReady`**, **`Pending`** ou erro, abas de **Pods**, **Deployments** e **Eventos de Alerta (`Warning`)**, filtros por namespace/busca/problemas, auto-refresh e modal de inspeção com condições, containers, eventos e **logs ao vivo / `--previous`**.
 
 ---
 

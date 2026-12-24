@@ -48,6 +48,8 @@ app:
               timeZone: Europe/Stockholm
             - label: TYO
               timeZone: Asia/Tokyo
+    # Mantém apenas o tema Dark Blue customizado como padrão
+    - theme:app/light: false
     # Desabilita o widget de piadas que faz fetch externo (official-joke-api.appspot.com) sem tratamento de erro
     - home-page-widget:home/random-joke: false
     - page:home:

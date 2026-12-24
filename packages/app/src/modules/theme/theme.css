@@ -1,0 +1,31 @@
+/* Sobrescreve os tokens CSS do @backstage/ui para harmonizar com o tema Dark Blue */
+:root,
+[data-theme-mode='dark'] {
+  --bui-ring: #3b82f6;
+  --bui-scrollbar: rgba(15, 29, 54, 0.45);
+  --bui-scrollbar-thumb: #26416b;
+
+  --bui-bg-app: #0a1220;
+  --bui-bg-neutral-1: #111d33;
+  --bui-bg-neutral-2: #162540;
+  --bui-bg-neutral-3: #1c2f50;
+  --bui-bg-neutral-4: #243b63;
+
+  --bui-fg-primary: #f1f5f9;
+  --bui-fg-secondary: #94a3b8;
+  --bui-fg-disabled: #64748b;
+
+  --bui-border-1: #1e3354;
+  --bui-border-2: #2b4775;
+
+  --bui-bg-solid: #2563eb;
+  --bui-bg-solid-hover: #3b82f6;
+  --bui-bg-solid-pressed: #1d4ed8;
+  --bui-bg-solid-disabled: #1e3a6d;
+  --bui-fg-solid: #ffffff;
+
+  --bui-accent-bg: #3b82f6;
+  --bui-accent-bg-hover: #60a5fa;
+  --bui-accent-bg-disabled: #1e3a6d;
+  --bui-accent-fg: #f8fafc;
+}

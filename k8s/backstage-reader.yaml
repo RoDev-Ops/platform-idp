@@ -20,7 +20,7 @@ kind: ClusterRole
 metadata: { name: backstage-reader }
 rules:
   - apiGroups: ['']
-    resources: [pods, pods/log, services, configmaps, limitranges, resourcequotas, replicationcontrollers, namespaces, nodes]
+    resources: [pods, pods/log, services, configmaps, events, limitranges, resourcequotas, replicationcontrollers, namespaces, nodes]
     verbs: [get, list, watch]
   - apiGroups: [apps]
     resources: [deployments, replicasets, statefulsets, daemonsets]
