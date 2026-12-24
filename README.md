@@ -49,12 +49,9 @@ Dev no Backstage (OAuth GitHub restrito à org)
 │   ├── home/                               # Página inicial customizada
 │   ├── infra/                              # Tela /infra agrupada por tipo + exclusão GitOps
 │   ├── k8s-dashboard/                      # Tela /kubernetes (Pods, Deployments, alertas e logs)
-│   └── nav/                                # Menu lateral (Home, Catálogo, Infraestrutura, Kubernetes, Create)
-├── templates/storage-bucket/               # Software Template self-service de StorageBucket
-│   ├── template.yaml
-│   └── skeleton/
-│       ├── xr/storage-bucket.yaml          # Manifesto Crossplane XR (idp.rodevops.io/v1alpha1)
-│       └── catalog/catalog-info.yaml       # Entidade Backstage (kind: Resource, s3-bucket)
+│   ├── nav/                                # Menu lateral (Home, Catálogo, Infraestrutura, Kubernetes, Create)
+│   └── theme/                              # Tema Dark Blue customizado (MUI + Backstage UI)
+├── templates/storage-bucket/               # Cópia legada (fonte oficial centralizada em ../idp-templates)
 ├── crossplane/
 │   ├── storage-bucket/
 │   │   ├── definition.yaml                 # XRD v2 Namespaced (default: composition-aws)
@@ -140,10 +137,28 @@ Acesse **`http://localhost:3000`**.
 
 ---
 
-## Self-Service e Tela de Infraestrutura no Backstage
+## Self-Service (Golden Paths) e Tela de Infraestrutura no Backstage
+
+### Repositório Central de Software Templates (`Platform-Engineering-Project/idp-templates`)
+Todos os Software Templates da plataforma são versionados no monorepo irmão `../idp-templates` (`Platform-Engineering-Project/idp-templates`) e descobertos automaticamente pelo provider `catalog.providers.github.idpTemplates` (`/templates/*/template.yaml`):
+
+| Template | Pasta (`idp-templates`) | Tipo | Destaques |
+| --- | --- | --- | --- |
+| **Next.js (React + TypeScript)** | `templates/nextjs-app` | `website` | Next.js 15 (`output: 'standalone'`), React 19, `pg`/`mysql2`, testes `node:test` + `tsx` |
+| **Python + FastAPI** | `templates/python-fastapi` | `service` | Python 3.12, FastAPI, SQLAlchemy 2 (`psycopg`/`pymysql`), `pytest` + `ruff` |
+| **Golang + Gin** | `templates/go-gin` | `service` | Go 1.23, *Standard Go Project Layout*, `pgx`/`go-sql-driver/mysql`, *graceful shutdown* |
+| **Java 21 + Spring Boot 3** | `templates/java-spring` | `service` | Spring Boot 3.4, Maven, conversão automática de `DATABASE_URL` URI → HikariCP JDBC, MockMvc |
+| **Storage Bucket (Crossplane)** | `templates/storage-bucket` | `infrastructure` | Aloca `StorageBucket` via PR em repositório existente com `USER_OAUTH_TOKEN` |
+
+#### Contrato Unificado das Aplicações (Preparado para Argo CD + Crossplane)
+Cada aplicação criada pelos 4 templates nasce pronta para futuros deploys automatizados em **Kubernetes**, **AWS ECS** e **Google Cloud Run**:
+- **Porta HTTP:** `PORT` (padrão `8080`, bind `0.0.0.0`).
+- **Probes:** `GET /health` (liveness, sempre `200 OK`) e `GET /ready` (readiness, executa `SELECT 1` via `DATABASE_URL` com timeout de 2s → `200` ou `503`, ou `200` quando `database=none`).
+- **Container & Dev Local:** `Dockerfile` multi-stage não-root com `HEALTHCHECK`, `.dockerignore`, `.env.example` e `docker-compose.yml`.
+- **Metadados & Governança:** `catalog-info.yaml` (`idp.rodevops.io/stack`, `database`, `deploy-target`, `deploy-manifest`), `deploy/idp-app.yaml` declarativo, `.github/workflows/ci.yml` e `.github/workflows/pr-guard.yml` (`RoDev-Ops/validator-bot@v1`).
 
 ### Solicitar Recurso (`Create → Storage Bucket (Crossplane)`)
-- **Template:** `templates/storage-bucket/template.yaml`.
+- **Template:** `idp-templates/templates/storage-bucket/template.yaml`.
 - O dev escolhe o repositório existente do seu projeto na org `Platform-Engineering-Project` e preenche nome, namespace, time, região, versionamento, acesso público, `owner`, `system` e `dependencyOf` (*Consumido por*, que conecta o `Resource` aos `Component`s no **Catalog Graph**).
 - O Pull Request é aberto usando o **token OAuth do próprio dev** (`USER_OAUTH_TOKEN`), garantindo que cada pessoa só consiga alocar infraestrutura em repositórios aos quais tem permissão no GitHub.
 - Arquivos gerados no PR:
@@ -151,6 +166,7 @@ Acesse **`http://localhost:3000`**.
   - `catalog/resources/<namespace>/<nome>/catalog-info.yaml` (`kind: Resource`, `spec.type: s3-bucket`, com annotations `idp.rodevops.io/xr-path`, `idp.rodevops.io/catalog-path`, `idp.rodevops.io/region` e `idp.rodevops.io/team`).
 
 ### Descoberta Automática no Catálogo (`app-config.yaml`)
+- `catalog.providers.github.idpTemplates`: varre `/templates/*/template.yaml` no repositório `idp-templates` da org (a cada 2 min), mantendo a tela **Create** sempre sincronizada.
 - `catalog.providers.github.idpProjects`: importa `/catalog-info.yaml` na raiz dos repos da org como `Component` (a cada 5 min).
 - `catalog.providers.github.idpResources`: varre `/catalog/**/catalog-info.yaml` em todos os repos da org (a cada 2 min), importando novos `Resource`s automaticamente após o merge.
 
@@ -271,5 +287,5 @@ kyverno test policies/
 
 Para adicionar um novo recurso de infraestrutura (ex.: `PostgresDatabase`, `RedisCache`, `SqsQueue`):
 1. Crie o XRD + Composition no API group **`idp.rodevops.io/v1alpha1`** (`scope: Namespaced`).
-2. Crie o Software Template em `templates/<recurso>/` gravando o XR em `crossplane/resources/<namespace>/<tipo>/<nome>/` e o `Resource` em `catalog/resources/<namespace>/<nome>/catalog-info.yaml` (com `idp.rodevops.io/xr-path` e `idp.rodevops.io/catalog-path`).
+2. Crie o Software Template em `idp-templates/templates/<recurso>/` gravando o XR em `crossplane/resources/<namespace>/<tipo>/<nome>/` e o `Resource` em `catalog/resources/<namespace>/<nome>/catalog-info.yaml` (com `idp.rodevops.io/xr-path` e `idp.rodevops.io/catalog-path`).
 3. **Nenhuma mudança é necessária** no Argo CD (`ApplicationSet` + `AppProject`) nem na tela **Infraestrutura** (`/infra`): ambos descobrem, agrupam por tipo, sincronizam e suportam exclusão GitOps automaticamente.
