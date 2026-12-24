@@ -1,0 +1,56 @@
+# ApplicationSet multi-repo: descobre automaticamente qualquer repositório da org
+# Platform-Engineering-Project que contenha `crossplane/resources/<namespace>/...` na branch
+# padrão e sincroniza seus recursos Crossplane (StorageBucket hoje; bancos, filas, etc. no futuro)
+# no namespace alvo.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: idp-infra-resources
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - matrix:
+        generators:
+          - scmProvider:
+              requeueAfterSeconds: 60
+              github:
+                organization: Platform-Engineering-Project
+                allBranches: false
+                excludeArchivedRepos: true
+                tokenRef:
+                  secretName: github-token
+                  key: token
+              filters:
+                - pathsExist:
+                    - crossplane/resources
+          - git:
+              repoURL: '{{ .url }}'
+              revision: '{{ .branch }}'
+              directories:
+                - path: 'crossplane/resources/*'
+  template:
+    metadata:
+      name: 'infra-{{ .repository | normalize }}-{{ .path.basename | normalize }}'
+      labels:
+        idp.rodevops.io/managed-by: argocd-applicationset
+        idp.rodevops.io/repository: '{{ .repository | normalize }}'
+        idp.rodevops.io/namespace: '{{ .path.basename | normalize }}'
+    spec:
+      project: idp-infra
+      source:
+        repoURL: '{{ .url }}'
+        targetRevision: '{{ .branch }}'
+        path: '{{ .path.path }}'
+        directory:
+          recurse: true
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: '{{ .path.basename }}'
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=true

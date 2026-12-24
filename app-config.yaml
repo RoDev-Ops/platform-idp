@@ -48,6 +48,8 @@ app:
               timeZone: Europe/Stockholm
             - label: TYO
               timeZone: Asia/Tokyo
+    # Desabilita o widget de piadas que faz fetch externo (official-joke-api.appspot.com) sem tratamento de erro
+    - home-page-widget:home/random-joke: false
     - page:home:
         config:
           # path: /
@@ -66,12 +68,7 @@ app:
             - component: HomePageStarredEntities
               column: 4
               row: 2
-              width: 4
-              height: 4
-            - component: HomePageRandomJoke
-              column: 8
-              row: 2
-              width: 4
+              width: 8
               height: 4
             - component: HomePageToolkit
               column: 4
@@ -194,6 +191,14 @@ catalog:
     - allow: [Component, System, API, Resource, Location]
   providers:
     github:
+      idpProjects:
+        organization: '${GITHUB_ORG}'
+        catalogPath: '/catalog-info.yaml'
+        validateLocationsExist: true
+        schedule:
+          initialDelay: { seconds: 5 }
+          frequency: { minutes: 5 }
+          timeout: { minutes: 3 }
       idpResources:
         organization: '${GITHUB_ORG}'
         catalogPath: '/catalog/**/catalog-info.yaml'

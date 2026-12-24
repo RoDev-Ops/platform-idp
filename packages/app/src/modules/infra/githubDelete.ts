@@ -1,0 +1,279 @@
+export type DeleteMode = 'pr' | 'direct';
+
+export interface DeleteResourceParams {
+  token: string;
+  owner: string;
+  repo: string;
+  branch?: string;
+  candidateFiles: string[];
+  resourceName: string;
+  resourceType: string;
+  namespace?: string;
+  mode: DeleteMode;
+  reason?: string;
+  fetchFn?: typeof fetch;
+}
+
+export interface DeleteResourceResult {
+  mode: DeleteMode;
+  url: string;
+  branch: string;
+  prNumber?: number;
+  deletedFiles: string[];
+}
+
+interface GitHubTreeEntry {
+  path: string;
+  type: string;
+  sha: string;
+}
+
+const GITHUB_API = 'https://api.github.com';
+
+async function ghRequest<T>(
+  fetchFn: typeof fetch,
+  token: string,
+  path: string,
+  init: RequestInit = {},
+): Promise<T> {
+  const res = await fetchFn(`${GITHUB_API}${path}`, {
+    ...init,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      Accept: 'application/vnd.github+json',
+      'X-GitHub-Api-Version': '2022-11-28',
+      ...(init.body ? { 'Content-Type': 'application/json' } : {}),
+      ...(init.headers ?? {}),
+    },
+  });
+
+  if (!res.ok) {
+    let apiMessage = '';
+    try {
+      const body = (await res.json()) as { message?: string };
+      apiMessage = body?.message ?? '';
+    } catch {
+      // ignore non-JSON error body
+    }
+
+    if (res.status === 401) {
+      throw new Error(
+        'Sessão GitHub expirada ou sem autorização. Refaça a autenticação e tente novamente.',
+      );
+    }
+    if (res.status === 403) {
+      throw new Error(
+        `Sem permissão no repositório GitHub (${apiMessage || 'HTTP 403'}). Verifique se você tem acesso de escrita ou use o modo Pull Request caso a branch seja protegida.`,
+      );
+    }
+    if (res.status === 404) {
+      throw new Error(
+        `Repositório ou branch não encontrado no GitHub (${apiMessage || 'HTTP 404'}).`,
+      );
+    }
+    if (res.status === 422) {
+      throw new Error(
+        `GitHub recusou a operação (${apiMessage || 'HTTP 422'}). Verifique se já existe um PR/branch de remoção aberto ou se a branch padrão está protegida.`,
+      );
+    }
+    throw new Error(
+      `Erro na API do GitHub (HTTP ${res.status}): ${apiMessage || res.statusText}`,
+    );
+  }
+
+  return (await res.json()) as T;
+}
+
+function sanitizeBranchSegment(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40);
+}
+
+/**
+ * Remove um recurso de infraestrutura via GitOps no repositório GitHub de origem,
+ * deletando o manifesto Crossplane (XR) e o catalog-info.yaml em um único commit atômico.
+ */
+export async function deleteInfraResourceFromGitHub(
+  params: DeleteResourceParams,
+): Promise<DeleteResourceResult> {
+  const {
+    token,
+    owner,
+    repo,
+    candidateFiles,
+    resourceName,
+    resourceType,
+    namespace,
+    mode,
+    reason,
+    fetchFn = globalThis.fetch.bind(globalThis),
+  } = params;
+
+  const repoPrefix = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
+
+  // 1. Resolve a branch base do repositório
+  const repoInfo = await ghRequest<{ default_branch: string }>(
+    fetchFn,
+    token,
+    repoPrefix,
+  );
+  const baseBranch = params.branch || repoInfo.default_branch;
+
+  // 2. Obtém o commit e a tree atuais da branch base
+  const refInfo = await ghRequest<{ object: { sha: string } }>(
+    fetchFn,
+    token,
+    `${repoPrefix}/git/ref/heads/${encodeURIComponent(baseBranch)}`,
+  );
+  const baseCommitSha = refInfo.object.sha;
+
+  const commitInfo = await ghRequest<{ tree: { sha: string } }>(
+    fetchFn,
+    token,
+    `${repoPrefix}/git/commits/${baseCommitSha}`,
+  );
+  const baseTreeSha = commitInfo.tree.sha;
+
+  // 3. Verifica quais arquivos candidatos existem na tree atual
+  const treeInfo = await ghRequest<{ tree: GitHubTreeEntry[] }>(
+    fetchFn,
+    token,
+    `${repoPrefix}/git/trees/${baseTreeSha}?recursive=1`,
+  );
+  const existingPaths = new Set(
+    treeInfo.tree.filter(entry => entry.type === 'blob').map(e => e.path),
+  );
+  const filesToDelete = [...new Set(candidateFiles)].filter(p =>
+    existingPaths.has(p),
+  );
+
+  if (filesToDelete.length === 0) {
+    throw new Error(
+      `Nenhum dos arquivos do recurso foi encontrado na branch '${baseBranch}' de ${owner}/${repo}. Talvez o recurso já tenha sido removido no Git e o catálogo ainda esteja sincronizando.`,
+    );
+  }
+
+  // 4. Cria uma nova Git tree marcando os arquivos como deletados (sha: null)
+  const newTree = await ghRequest<{ sha: string }>(
+    fetchFn,
+    token,
+    `${repoPrefix}/git/trees`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        base_tree: baseTreeSha,
+        tree: filesToDelete.map(path => ({
+          path,
+          mode: '100644',
+          type: 'blob',
+          sha: null,
+        })),
+      }),
+    },
+  );
+
+  // 5. Cria o commit atômico de remoção
+  const trimmedReason = reason?.trim();
+  const commitMessage = [
+    `chore(infra): remover ${resourceType} ${resourceName}`,
+    trimmedReason ? `\nMotivo: ${trimmedReason}` : '',
+    `\nArquivos removidos:\n${filesToDelete.map(f => `- ${f}`).join('\n')}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const newCommit = await ghRequest<{ sha: string; html_url: string }>(
+    fetchFn,
+    token,
+    `${repoPrefix}/git/commits`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        message: commitMessage,
+        tree: newTree.sha,
+        parents: [baseCommitSha],
+      }),
+    },
+  );
+
+  // 6a. Modo commit direto na branch padrão
+  if (mode === 'direct') {
+    await ghRequest(
+      fetchFn,
+      token,
+      `${repoPrefix}/git/refs/heads/${encodeURIComponent(baseBranch)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ sha: newCommit.sha }),
+      },
+    );
+    return {
+      mode: 'direct',
+      branch: baseBranch,
+      url:
+        newCommit.html_url ||
+        `https://github.com/${owner}/${repo}/commit/${newCommit.sha}`,
+      deletedFiles: filesToDelete,
+    };
+  }
+
+  // 6b. Modo Pull Request GitOps (recomendado)
+  const suffix = Date.now().toString(36).slice(-5);
+  const headBranch = `idp/delete-${sanitizeBranchSegment(resourceName)}-${suffix}`;
+
+  await ghRequest(fetchFn, token, `${repoPrefix}/git/refs`, {
+    method: 'POST',
+    body: JSON.stringify({
+      ref: `refs/heads/${headBranch}`,
+      sha: newCommit.sha,
+    }),
+  });
+
+  const prBody = [
+    `## Remoção de Recurso de Infraestrutura (Self-Service IdP)`,
+    '',
+    `Solicitada pela tela **Infraestrutura** do Backstage.`,
+    '',
+    `| Campo | Valor |`,
+    `| --- | --- |`,
+    `| **Recurso** | \`${resourceName}\` |`,
+    `| **Tipo** | \`${resourceType}\` |`,
+    namespace ? `| **Namespace K8s** | \`${namespace}\` |` : null,
+    trimmedReason ? `| **Motivo** | ${trimmedReason} |` : null,
+    '',
+    `### Arquivos removidos`,
+    ...filesToDelete.map(f => `- \`${f}\``),
+    '',
+    `> Após o merge deste PR:`,
+    `> 1. O **Argo CD** (\`prune: true\`) removerá o XR do cluster Kubernetes e o **Crossplane** desalocará o recurso.`,
+    `> 2. O **Backstage** removerá a entidade do catálogo automaticamente na próxima sincronização.`,
+  ]
+    .filter((line): line is string => line !== null)
+    .join('\n');
+
+  const pr = await ghRequest<{ number: number; html_url: string }>(
+    fetchFn,
+    token,
+    `${repoPrefix}/pulls`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        title: `chore(infra): remover ${resourceType} ${resourceName}`,
+        head: headBranch,
+        base: baseBranch,
+        body: prBody,
+      }),
+    },
+  );
+
+  return {
+    mode: 'pr',
+    branch: headBranch,
+    prNumber: pr.number,
+    url: pr.html_url,
+    deletedFiles: filesToDelete,
+  };
+}

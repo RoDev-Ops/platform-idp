@@ -4,19 +4,50 @@ metadata:
   name: storage-bucket-template
   title: Storage Bucket (Crossplane)
   description: >-
-    Provisiona um StorageBucket via Crossplane usando fluxo GitOps: gera o XR e
-    a entidade Resource do catálogo e abre um Pull Request no GitHub para
-    validação automática.
+    Aloca um StorageBucket (Crossplane) dentro de um repositório de projeto
+    existente na organização Platform-Engineering-Project via Pull Request. Após
+    o merge, o Argo CD descobre e provisiona o recurso automaticamente no cluster
+    e o Backstage o importa no catálogo.
   tags:
     - crossplane
     - storage
     - s3
     - gitops
+    - argocd
 spec:
   owner: user:default/rodev-ops
   type: infrastructure
 
   parameters:
+    - title: Projeto de Destino (Repositório existente)
+      required:
+        - repoUrl
+      properties:
+        repoUrl:
+          title: Repositório do projeto
+          type: string
+          description: >-
+            Selecione o repositório existente do seu projeto na org
+            Platform-Engineering-Project. O Pull Request será aberto usando suas
+            credenciais GitHub (apenas repositórios aos quais você tem acesso).
+          ui:field: RepoUrlPicker
+          ui:options:
+            allowedHosts:
+              - github.com
+            allowedOwners:
+              - Platform-Engineering-Project
+            ownerLabel: Organização
+            repoLabel: Repositório do projeto
+            repoDescription: Nome do repositório existente onde o bucket será alocado
+            requestUserCredentials:
+              secretsKey: USER_OAUTH_TOKEN
+        targetBranch:
+          title: Branch base (opcional)
+          type: string
+          description: >-
+            Branch alvo do Pull Request. Deixe em branco para usar a branch padrão
+            do repositório do projeto (ex.: main ou master).
+
     - title: Configuração do Bucket
       required:
         - name
@@ -42,6 +73,7 @@ spec:
           pattern: '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$'
           description: >-
             Namespace do cluster onde o XR será criado (ex.: time-pagamentos).
+            O Argo CD cria o namespace automaticamente caso ainda não exista.
         team:
           title: Time
           type: string
@@ -108,34 +140,13 @@ spec:
           items:
             type: string
           description: >-
-            Componentes/serviços que usam este bucket (cria relação dependsOn no grafo).
+            Componentes/serviços do projeto que usam este bucket (cria relação
+            dependsOn no grafo).
           ui:field: MultiEntityPicker
           ui:options:
             defaultNamespace: false
             catalogFilter:
               kind: Component
-
-    - title: Destino GitOps (Pull Request)
-      required:
-        - repoUrl
-      properties:
-        repoUrl:
-          title: Repositório de destino
-          type: string
-          default: github.com?owner=RoDev-Ops&repo=platform-idp
-          description: Repositório GitHub onde o Pull Request será aberto.
-          ui:field: RepoUrlPicker
-          ui:options:
-            allowedHosts:
-              - github.com
-            requestUserCredentials:
-              secretsKey: USER_OAUTH_TOKEN
-        targetBranch:
-          title: Branch base (opcional)
-          type: string
-          description: >-
-            Branch alvo do Pull Request. Deixe em branco para usar a branch padrão
-            do repositório (ex.: master ou main).
 
   steps:
     - id: fetch-xr
@@ -143,7 +154,7 @@ spec:
       action: fetch:template
       input:
         url: ./skeleton/xr
-        targetPath: crossplane/buckets/${{ parameters.namespace }}/${{ parameters.name }}
+        targetPath: crossplane/resources/${{ parameters.namespace }}/storage-buckets/${{ parameters.name }}
         trimBlocks: true
         lstripBlocks: true
         values:
@@ -161,7 +172,7 @@ spec:
       action: fetch:template
       input:
         url: ./skeleton/catalog
-        targetPath: catalog/${{ parameters.namespace }}/${{ parameters.name }}
+        targetPath: catalog/resources/${{ parameters.namespace }}/${{ parameters.name }}
         trimBlocks: true
         lstripBlocks: true
         values:
@@ -174,16 +185,18 @@ spec:
           owner: ${{ parameters.owner }}
           system: ${{ parameters.system }}
           dependencyOf: ${{ parameters.dependencyOf }}
+          xrPath: crossplane/resources/${{ parameters.namespace }}/storage-buckets/${{ parameters.name }}/storage-bucket.yaml
+          catalogPath: catalog/resources/${{ parameters.namespace }}/${{ parameters.name }}/catalog-info.yaml
 
     - id: publish-pr
-      name: Abrir Pull Request no GitHub
+      name: Abrir Pull Request no repositório do projeto
       action: publish:github:pull-request
       input:
         repoUrl: ${{ parameters.repoUrl }}
         branchName: idp/storage-bucket-${{ parameters.namespace }}-${{ parameters.name }}
         targetBranchName: ${{ parameters.targetBranch }}
-        title: "feat(storage): provisionar bucket ${{ parameters.namespace }}-${{ parameters.name }}"
-        commitMessage: "feat(storage): adicionar StorageBucket ${{ parameters.namespace }}-${{ parameters.name }}"
+        title: "feat(infra): alocar StorageBucket ${{ parameters.namespace }}-${{ parameters.name }}"
+        commitMessage: "feat(infra): adicionar StorageBucket ${{ parameters.namespace }}-${{ parameters.name }}"
         update: true
         token: ${{ secrets.USER_OAUTH_TOKEN }}
         description: |
@@ -202,10 +215,13 @@ spec:
           | **Owner (Catálogo)** | `${{ parameters.owner }}` |
 
           ### Arquivos incluídos
-          - `crossplane/buckets/${{ parameters.namespace }}/${{ parameters.name }}/storage-bucket.yaml` (XR Crossplane)
-          - `catalog/${{ parameters.namespace }}/${{ parameters.name }}/catalog-info.yaml` (Entidade `Resource` do Backstage)
+          - `crossplane/resources/${{ parameters.namespace }}/storage-buckets/${{ parameters.name }}/storage-bucket.yaml` (XR Crossplane)
+          - `catalog/resources/${{ parameters.namespace }}/${{ parameters.name }}/catalog-info.yaml` (Entidade `Resource` do Backstage)
 
-          > Após a validação automática e o merge deste PR, o recurso será importado automaticamente no catálogo do Backstage.
+          > Após aprovação e merge deste PR na branch padrão:
+          > 1. O **Argo CD** (`ApplicationSet: idp-infra-resources`) detectará `crossplane/resources/${{ parameters.namespace }}` e aplicará o `StorageBucket` no cluster (criando o namespace se necessário).
+          > 2. O **Crossplane** provisionará o recurso automaticamente.
+          > 3. O **Backstage** importará o `Resource` no catálogo e exibirá o status na aba **Kubernetes**.
 
   output:
     links:

@@ -1,0 +1,249 @@
+import {
+  ANNOTATION_LOCATION,
+  Entity,
+  RELATION_DEPENDENCY_OF,
+} from '@backstage/catalog-model';
+import { deleteInfraResourceFromGitHub } from './githubDelete';
+import {
+  getTypeMeta,
+  groupResourcesByType,
+  parseGitSource,
+  toInfraResourceInfo,
+} from './resourceUtils';
+
+const makeResource = (
+  name: string,
+  type: string,
+  annotations: Record<string, string> = {},
+): Entity => ({
+  apiVersion: 'backstage.io/v1alpha1',
+  kind: 'Resource',
+  metadata: {
+    name,
+    namespace: 'default',
+    description: `Desc ${name}`,
+    tags: ['crossplane', 'sa-east-1'],
+    annotations,
+  },
+  spec: {
+    type,
+    owner: 'user:default/rodev-ops',
+  },
+  relations: [
+    {
+      type: RELATION_DEPENDENCY_OF,
+      targetRef: 'component:default/checkout-api',
+    },
+  ],
+});
+
+describe('resourceUtils', () => {
+  it('parses explicit GitOps annotations from managed-by-location', () => {
+    const entity = makeResource('time-pagamentos-logs-app', 's3-bucket', {
+      [ANNOTATION_LOCATION]:
+        'url:https://github.com/Platform-Engineering-Project/checkout-api/blob/main/catalog/resources/time-pagamentos/logs-app/catalog-info.yaml',
+      'backstage.io/kubernetes-namespace': 'time-pagamentos',
+      'idp.rodevops.io/xr-path':
+        'crossplane/resources/time-pagamentos/storage-buckets/logs-app/storage-bucket.yaml',
+      'idp.rodevops.io/catalog-path':
+        'catalog/resources/time-pagamentos/logs-app/catalog-info.yaml',
+    });
+
+    const git = parseGitSource(entity);
+    expect(git).toEqual({
+      owner: 'Platform-Engineering-Project',
+      repo: 'checkout-api',
+      branch: 'main',
+      repoSlug: 'Platform-Engineering-Project/checkout-api',
+      repoUrl: 'https://github.com/Platform-Engineering-Project/checkout-api',
+      catalogPath:
+        'catalog/resources/time-pagamentos/logs-app/catalog-info.yaml',
+      xrCandidates: [
+        'crossplane/resources/time-pagamentos/storage-buckets/logs-app/storage-bucket.yaml',
+      ],
+    });
+  });
+
+  it('infers XR candidate paths for legacy resources without idp annotations', () => {
+    const entity = makeResource('time-pagamentos-pix', 's3-bucket', {
+      [ANNOTATION_LOCATION]:
+        'url:https://github.com/Platform-Engineering-Project/pix-api/blob/master/catalog/time-pagamentos/pix/catalog-info.yaml',
+      'backstage.io/kubernetes-namespace': 'time-pagamentos',
+    });
+
+    const git = parseGitSource(entity);
+    expect(git?.xrCandidates).toContain(
+      'crossplane/resources/time-pagamentos/storage-buckets/pix/storage-bucket.yaml',
+    );
+    expect(git?.xrCandidates).toContain(
+      'crossplane/buckets/time-pagamentos/pix/storage-bucket.yaml',
+    );
+  });
+
+  it('returns null gitSource for local file resources', () => {
+    const entity = makeResource('logs-app', 's3-bucket', {
+      [ANNOTATION_LOCATION]: 'file:/tmp/catalog/logs-app.yaml',
+    });
+    expect(parseGitSource(entity)).toBeNull();
+  });
+
+  it('groups resources by type with friendly labels and custom type fallback', () => {
+    const items = [
+      toInfraResourceInfo(makeResource('b-bucket', 's3-bucket')),
+      toInfraResourceInfo(makeResource('a-bucket', 's3-bucket')),
+      toInfraResourceInfo(makeResource('orders-db', 'postgres-database')),
+      toInfraResourceInfo(makeResource('events-bus', 'kafka-topic')),
+    ];
+
+    const groups = groupResourcesByType(items);
+    expect(groups.map(g => g.type)).toEqual([
+      'postgres-database',
+      's3-bucket',
+      'kafka-topic',
+    ]);
+    expect(groups[1].items.map(i => i.name)).toEqual(['a-bucket', 'b-bucket']);
+    expect(getTypeMeta('kafka-topic').label).toBe('Kafka Topic');
+  });
+});
+
+describe('deleteInfraResourceFromGitHub', () => {
+  const makeMockFetch = (existingPaths: string[]) => {
+    const calls: { url: string; method: string; body?: unknown }[] = [];
+
+    const fetchFn = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      calls.push({ url, method, body });
+
+      const jsonRes = (data: unknown, status = 200) =>
+        ({
+          ok: status >= 200 && status < 300,
+          status,
+          statusText: 'OK',
+          json: async () => data,
+        }) as Response;
+
+      if (method === 'GET' && url.endsWith('/repos/Org/App')) {
+        return jsonRes({ default_branch: 'main' });
+      }
+      if (method === 'GET' && url.includes('/git/ref/heads/main')) {
+        return jsonRes({ object: { sha: 'base-commit-sha' } });
+      }
+      if (method === 'GET' && url.includes('/git/commits/base-commit-sha')) {
+        return jsonRes({ tree: { sha: 'base-tree-sha' } });
+      }
+      if (method === 'GET' && url.includes('/git/trees/base-tree-sha')) {
+        return jsonRes({
+          tree: existingPaths.map(path => ({
+            path,
+            type: 'blob',
+            sha: `sha-${path}`,
+          })),
+        });
+      }
+      if (method === 'POST' && url.endsWith('/git/trees')) {
+        return jsonRes({ sha: 'new-tree-sha' }, 201);
+      }
+      if (method === 'POST' && url.endsWith('/git/commits')) {
+        return jsonRes(
+          {
+            sha: 'new-commit-sha',
+            html_url: 'https://github.com/Org/App/commit/new-commit-sha',
+          },
+          201,
+        );
+      }
+      if (method === 'POST' && url.endsWith('/git/refs')) {
+        return jsonRes({ ref: body.ref }, 201);
+      }
+      if (method === 'PATCH' && url.includes('/git/refs/heads/main')) {
+        return jsonRes({ object: { sha: 'new-commit-sha' } });
+      }
+      if (method === 'POST' && url.endsWith('/pulls')) {
+        return jsonRes(
+          { number: 42, html_url: 'https://github.com/Org/App/pull/42' },
+          201,
+        );
+      }
+
+      return jsonRes({ message: 'Not Found' }, 404);
+    });
+
+    return { fetchFn: fetchFn as unknown as typeof fetch, calls };
+  };
+
+  it('opens a GitOps deletion PR removing existing XR and catalog files atomically', async () => {
+    const xr = 'crossplane/resources/ns/storage-buckets/logs/storage-bucket.yaml';
+    const cat = 'catalog/resources/ns/logs/catalog-info.yaml';
+    const { fetchFn, calls } = makeMockFetch([xr, cat]);
+
+    const result = await deleteInfraResourceFromGitHub({
+      token: 'gho_test',
+      owner: 'Org',
+      repo: 'App',
+      candidateFiles: [xr, 'crossplane/buckets/ns/logs/storage-bucket.yaml', cat],
+      resourceName: 'ns-logs',
+      resourceType: 's3-bucket',
+      namespace: 'ns',
+      mode: 'pr',
+      reason: 'Bucket obsoleto',
+      fetchFn,
+    });
+
+    expect(result.mode).toBe('pr');
+    expect(result.prNumber).toBe(42);
+    expect(result.url).toBe('https://github.com/Org/App/pull/42');
+    expect(result.deletedFiles).toEqual([xr, cat]);
+
+    const treePost = calls.find(
+      c => c.method === 'POST' && c.url.endsWith('/git/trees'),
+    );
+    expect(treePost?.body).toEqual({
+      base_tree: 'base-tree-sha',
+      tree: [
+        { path: xr, mode: '100644', type: 'blob', sha: null },
+        { path: cat, mode: '100644', type: 'blob', sha: null },
+      ],
+    });
+  });
+
+  it('commits directly to default branch in direct mode', async () => {
+    const cat = 'catalog/resources/ns/logs/catalog-info.yaml';
+    const { fetchFn, calls } = makeMockFetch([cat]);
+
+    const result = await deleteInfraResourceFromGitHub({
+      token: 'gho_test',
+      owner: 'Org',
+      repo: 'App',
+      candidateFiles: [cat],
+      resourceName: 'ns-logs',
+      resourceType: 's3-bucket',
+      mode: 'direct',
+      fetchFn,
+    });
+
+    expect(result.mode).toBe('direct');
+    expect(result.branch).toBe('main');
+    expect(result.deletedFiles).toEqual([cat]);
+    expect(calls.some(c => c.method === 'PATCH')).toBe(true);
+    expect(calls.some(c => c.url.endsWith('/pulls'))).toBe(false);
+  });
+
+  it('throws a clear error when none of the target files exist in repo', async () => {
+    const { fetchFn } = makeMockFetch(['README.md']);
+
+    await expect(
+      deleteInfraResourceFromGitHub({
+        token: 'gho_test',
+        owner: 'Org',
+        repo: 'App',
+        candidateFiles: ['catalog/resources/ns/logs/catalog-info.yaml'],
+        resourceName: 'ns-logs',
+        resourceType: 's3-bucket',
+        mode: 'pr',
+        fetchFn,
+      }),
+    ).rejects.toThrow(/Nenhum dos arquivos do recurso foi encontrado/);
+  });
+});

@@ -12,6 +12,10 @@ metadata:
   annotations:
     backstage.io/kubernetes-id: ${{ values.bucketName | dump }}
     backstage.io/kubernetes-namespace: ${{ values.namespace | dump }}
+    idp.rodevops.io/xr-path: ${{ values.xrPath | dump }}
+    idp.rodevops.io/catalog-path: ${{ values.catalogPath | dump }}
+    idp.rodevops.io/region: ${{ values.region | dump }}
+    idp.rodevops.io/team: ${{ values.team | dump }}
 spec:
   type: s3-bucket
   owner: ${{ values.owner | dump }}

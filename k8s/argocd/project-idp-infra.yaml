@@ -1,0 +1,33 @@
+# AppProject restrito para recursos de infraestrutura self-service (Crossplane).
+# Devs só conseguem sincronizar recursos da API aprovada da plataforma (idp.rodevops.io)
+# a partir de repositórios da organização Platform-Engineering-Project.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: idp-infra
+  namespace: argocd
+spec:
+  description: Recursos de infraestrutura Crossplane solicitados via IdP (multi-repo por projeto).
+  sourceRepos:
+    - 'https://github.com/Platform-Engineering-Project/*'
+  destinations:
+    - namespace: '!kube-*'
+      server: https://kubernetes.default.svc
+    - namespace: '!argocd'
+      server: https://kubernetes.default.svc
+    - namespace: '!crossplane-system'
+      server: https://kubernetes.default.svc
+    - namespace: '!kyverno'
+      server: https://kubernetes.default.svc
+    - namespace: '!backstage'
+      server: https://kubernetes.default.svc
+    - namespace: '*'
+      server: https://kubernetes.default.svc
+  # Necessário para o syncOption CreateNamespace=true criar namespaces de projetos/times;
+  # nenhum outro recurso cluster-scoped (RBAC, CRDs, etc.) é permitido.
+  clusterResourceWhitelist:
+    - group: ''
+      kind: Namespace
+  namespaceResourceWhitelist:
+    - group: idp.rodevops.io
+      kind: '*'
