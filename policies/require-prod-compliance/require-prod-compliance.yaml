@@ -1,0 +1,23 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-prod-compliance
+spec:
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [idp.rodevops.io]
+        apiVersions: [v1alpha1]
+        operations: [CREATE, UPDATE]
+        resources: [storagebuckets]
+  matchConditions:
+    - name: is-prod-namespace
+      expression: "object.metadata.namespace.endsWith('-prod') || object.metadata.namespace == 'prod'"
+  validations:
+    - expression: "has(object.spec.versioning) && object.spec.versioning == true"
+      message: "Em namespaces de produção (*-prod), o versionamento (spec.versioning=true) é obrigatório."
+    - expression: "has(object.spec.region) && object.spec.region == 'sa-east-1'"
+      message: "Em namespaces de produção (*-prod), apenas a região 'sa-east-1' (São Paulo / LGPD) é permitida."

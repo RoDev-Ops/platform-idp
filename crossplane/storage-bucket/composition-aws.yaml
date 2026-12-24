@@ -47,6 +47,9 @@ spec:
               forProvider:
                 region: {{ $xr.spec.region }}
                 forceDestroy: true
+                # Usa a API padrão S3 (Get/PutBucketTagging) em vez de S3 Control,
+                # garantindo compatibilidade com emuladores S3 como o Floci e com a AWS real.
+                taggingAPI: S3
                 tags:
                   team: {{ $xr.spec.team | quote }}
                   owner: {{ $xr.spec.owner | default "unknown" | quote }}

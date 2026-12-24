@@ -1,0 +1,22 @@
+apiVersion: s3.aws.m.upbound.io/v1beta1
+kind: Bucket
+metadata:
+  name: time-pagamentos-managed
+  namespace: time-pagamentos
+  ownerReferences:
+    - apiVersion: idp.rodevops.io/v1alpha1
+      kind: StorageBucket
+      name: managed
+      uid: 00000000-0000-0000-0000-000000000001
+spec:
+  forProvider:
+    region: sa-east-1
+---
+apiVersion: s3.aws.m.upbound.io/v1beta1
+kind: Bucket
+metadata:
+  name: rogue-direct-bucket
+  namespace: time-pagamentos
+spec:
+  forProvider:
+    region: sa-east-1

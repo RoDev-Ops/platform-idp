@@ -1,0 +1,38 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-idp-governance
+spec:
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [idp.rodevops.io]
+        apiVersions: [v1alpha1]
+        operations: [CREATE, UPDATE]
+        resources: [storagebuckets]
+  validations:
+    - expression: "has(object.spec.owner) && object.spec.owner.trim() != ''"
+      message: "O campo 'spec.owner' é obrigatório para rastreabilidade e governança no IdP."
+    - expression: "has(object.spec.team) && object.spec.team.matches('^[a-z0-9]([a-z0-9-]*[a-z0-9])?$')"
+      message: "O campo 'spec.team' deve usar apenas letras minúsculas, números e hífen (ex.: pagamentos)."
+    - expression: >-
+        has(object.metadata.labels) &&
+        'backstage.io/kubernetes-id' in object.metadata.labels &&
+        object.metadata.labels['backstage.io/kubernetes-id'].trim() != ''
+      message: "O label 'backstage.io/kubernetes-id' é obrigatório para integração com o catálogo do Backstage."
+    - expression: >-
+        !(object.metadata.namespace in [
+          'default',
+          'kube-system',
+          'kube-public',
+          'kube-node-lease',
+          'argocd',
+          'crossplane-system',
+          'kyverno',
+          'floci',
+          'backstage'
+        ])
+      message: "Não é permitido provisionar recursos do IdP em namespaces reservados da plataforma ou do sistema."

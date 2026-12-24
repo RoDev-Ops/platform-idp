@@ -1,0 +1,23 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: validate-s3-bucket-naming
+spec:
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [idp.rodevops.io]
+        apiVersions: [v1alpha1]
+        operations: [CREATE, UPDATE]
+        resources: [storagebuckets]
+  validations:
+    - expression: >-
+        size(object.metadata.namespace + '-' + object.metadata.name) >= 3 &&
+        size(object.metadata.namespace + '-' + object.metadata.name) <= 63
+      message: "O nome final do bucket S3 (<namespace>-<name>) deve ter entre 3 e 63 caracteres."
+    - expression: >-
+        (object.metadata.namespace + '-' + object.metadata.name).matches('^[a-z0-9][a-z0-9-]*[a-z0-9]$')
+      message: "O nome final do bucket S3 (<namespace>-<name>) deve conter apenas letras minúsculas, números e hífen."

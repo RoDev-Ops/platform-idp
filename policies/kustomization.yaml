@@ -1,0 +1,9 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - rbac-kyverno-idp.yaml
+  - deny-public-bucket-without-approval/deny-public-bucket-without-approval.yaml
+  - require-prod-compliance/require-prod-compliance.yaml
+  - require-idp-governance/require-idp-governance.yaml
+  - validate-s3-bucket-naming/validate-s3-bucket-naming.yaml
+  - deny-direct-aws-buckets/deny-direct-aws-buckets.yaml

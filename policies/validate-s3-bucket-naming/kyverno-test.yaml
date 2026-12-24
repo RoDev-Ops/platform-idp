@@ -1,0 +1,19 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: validate-s3-bucket-naming
+policies:
+  - validate-s3-bucket-naming.yaml
+resources:
+  - resources.yaml
+results:
+  - policy: validate-s3-bucket-naming
+    isValidatingPolicy: true
+    kind: StorageBucket
+    resources: [faturas-pdf]
+    result: pass
+  - policy: validate-s3-bucket-naming
+    isValidatingPolicy: true
+    kind: StorageBucket
+    resources: [bucket-com-nome-extremamente-longo-para-estourar-o-limite-do-s3]
+    result: fail

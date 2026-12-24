@@ -1,0 +1,55 @@
+apiVersion: idp.rodevops.io/v1alpha1
+kind: StorageBucket
+metadata:
+  name: compliant-prod-bucket
+  namespace: pagamentos-prod
+  labels:
+    backstage.io/kubernetes-id: pagamentos-prod-compliant-prod-bucket
+spec:
+  team: pagamentos
+  owner: RoDev-Ops
+  region: sa-east-1
+  versioning: true
+  publicAccess: false
+---
+apiVersion: idp.rodevops.io/v1alpha1
+kind: StorageBucket
+metadata:
+  name: dev-bucket-us
+  namespace: pagamentos-dev
+  labels:
+    backstage.io/kubernetes-id: pagamentos-dev-dev-bucket-us
+spec:
+  team: pagamentos
+  owner: RoDev-Ops
+  region: us-east-1
+  versioning: false
+  publicAccess: false
+---
+apiVersion: idp.rodevops.io/v1alpha1
+kind: StorageBucket
+metadata:
+  name: prod-without-versioning
+  namespace: pagamentos-prod
+  labels:
+    backstage.io/kubernetes-id: pagamentos-prod-prod-without-versioning
+spec:
+  team: pagamentos
+  owner: RoDev-Ops
+  region: sa-east-1
+  versioning: false
+  publicAccess: false
+---
+apiVersion: idp.rodevops.io/v1alpha1
+kind: StorageBucket
+metadata:
+  name: prod-wrong-region
+  namespace: pagamentos-prod
+  labels:
+    backstage.io/kubernetes-id: pagamentos-prod-prod-wrong-region
+spec:
+  team: pagamentos
+  owner: RoDev-Ops
+  region: us-east-1
+  versioning: true
+  publicAccess: false

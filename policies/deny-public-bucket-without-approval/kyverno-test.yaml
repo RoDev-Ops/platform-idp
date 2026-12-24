@@ -1,0 +1,19 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: deny-public-bucket-without-approval
+policies:
+  - deny-public-bucket-without-approval.yaml
+resources:
+  - resources.yaml
+results:
+  - policy: deny-public-bucket-without-approval
+    isValidatingPolicy: true
+    kind: StorageBucket
+    resources: [private-bucket, approved-public-bucket]
+    result: pass
+  - policy: deny-public-bucket-without-approval
+    isValidatingPolicy: true
+    kind: StorageBucket
+    resources: [unapproved-public-bucket, prod-public-bucket]
+    result: fail

@@ -1,0 +1,23 @@
+apiVersion: idp.rodevops.io/v1alpha1
+kind: StorageBucket
+metadata:
+  name: faturas-pdf
+  namespace: time-billing
+  labels:
+    backstage.io/kubernetes-id: time-billing-faturas-pdf
+spec:
+  team: billing
+  owner: RoDev-Ops
+  region: sa-east-1
+---
+apiVersion: idp.rodevops.io/v1alpha1
+kind: StorageBucket
+metadata:
+  name: bucket-com-nome-extremamente-longo-para-estourar-o-limite-do-s3
+  namespace: time-pagamentos
+  labels:
+    backstage.io/kubernetes-id: bucket-longo
+spec:
+  team: pagamentos
+  owner: RoDev-Ops
+  region: sa-east-1

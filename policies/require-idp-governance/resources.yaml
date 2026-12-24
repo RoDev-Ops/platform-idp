@@ -1,0 +1,44 @@
+apiVersion: idp.rodevops.io/v1alpha1
+kind: StorageBucket
+metadata:
+  name: valid-governed-bucket
+  namespace: time-pagamentos
+  labels:
+    backstage.io/kubernetes-id: time-pagamentos-valid-governed-bucket
+spec:
+  team: pagamentos
+  owner: RoDev-Ops
+  region: sa-east-1
+---
+apiVersion: idp.rodevops.io/v1alpha1
+kind: StorageBucket
+metadata:
+  name: missing-owner-bucket
+  namespace: time-pagamentos
+  labels:
+    backstage.io/kubernetes-id: time-pagamentos-missing-owner-bucket
+spec:
+  team: pagamentos
+  region: sa-east-1
+---
+apiVersion: idp.rodevops.io/v1alpha1
+kind: StorageBucket
+metadata:
+  name: missing-k8s-id-bucket
+  namespace: time-pagamentos
+spec:
+  team: pagamentos
+  owner: RoDev-Ops
+  region: sa-east-1
+---
+apiVersion: idp.rodevops.io/v1alpha1
+kind: StorageBucket
+metadata:
+  name: reserved-ns-bucket
+  namespace: argocd
+  labels:
+    backstage.io/kubernetes-id: argocd-reserved-ns-bucket
+spec:
+  team: pagamentos
+  owner: RoDev-Ops
+  region: sa-east-1

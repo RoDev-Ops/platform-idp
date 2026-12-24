@@ -59,10 +59,84 @@ metadata:
   labels:
     app: floci
 spec:
-  type: ClusterIP
+  type: NodePort
   selector:
     app: floci
   ports:
     - name: http
       port: 4566
       targetPort: 4566
+      nodePort: 30566
+---
+# Floci UI (console web oficial) — NodePort 30500 (ex.: http://<NODE_IP>:30500)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: floci-ui
+  namespace: floci
+  labels:
+    app: floci-ui
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: floci-ui
+  template:
+    metadata:
+      labels:
+        app: floci-ui
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: floci-ui
+          image: floci/floci-ui:latest
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: PORT
+              value: "4500"
+            - name: FLOCI_ENDPOINT
+              value: http://floci.floci.svc.cluster.local:4566
+            - name: AWS_REGION
+              value: sa-east-1
+            - name: AWS_ACCESS_KEY_ID
+              value: test
+            - name: AWS_SECRET_ACCESS_KEY
+              value: test
+          ports:
+            - name: http
+              containerPort: 4500
+          readinessProbe:
+            httpGet:
+              path: /api/health
+              port: 4500
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /api/health
+              port: 4500
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 25m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: floci-ui
+  namespace: floci
+  labels:
+    app: floci-ui
+spec:
+  type: NodePort
+  selector:
+    app: floci-ui
+  ports:
+    - name: http
+      port: 4500
+      targetPort: 4500
+      nodePort: 30500

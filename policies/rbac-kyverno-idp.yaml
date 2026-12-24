@@ -1,0 +1,20 @@
+# Concede permissão somente-leitura aos controllers do Kyverno (via ClusterRole agregada)
+# para auditar em background (PolicyReports) os CRDs do IdP e do provider AWS S3 v2.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: kyverno:idp-resources-view
+  labels:
+    rbac.kyverno.io/aggregate-to-admission-controller: "true"
+    rbac.kyverno.io/aggregate-to-background-controller: "true"
+    rbac.kyverno.io/aggregate-to-reports-controller: "true"
+rules:
+  - apiGroups:
+      - idp.rodevops.io
+      - s3.aws.m.upbound.io
+    resources:
+      - '*'
+    verbs:
+      - get
+      - list
+      - watch

@@ -1,87 +1,269 @@
-# [Backstage](https://backstage.io)
+# Internal Developer Platform (IdP) — Backstage + GitOps + Crossplane + Kyverno + Floci
 
-This is your newly scaffolded Backstage App, Good Luck!
+Plataforma interna de desenvolvedor (*Self-Service IdP*) construída com **Backstage**, **GitHub (PR Guard / `validator-bot`)**, **Argo CD**, **Crossplane v2**, **Kyverno 1.20** e **Floci** (emulador AWS S3 local) sobre Kubernetes (`kind-platform`).
 
-To start the app, run:
+O objetivo é permitir que desenvolvedores com acesso aos seus próprios repositórios na organização **`Platform-Engineering-Project`** solicitem, visualizem no grafo do catálogo, inspecionem no cluster e removam recursos de infraestrutura (como buckets S3 e futuros recursos `idp.rodevops.io`) de forma padronizada, auditável e segura.
 
-```sh
-yarn install
-yarn start
+---
+
+## Arquitetura Ponta a Ponta
+
+```text
+Dev no Backstage (OAuth GitHub restrito à org)
+  │
+  ├─ 1. Create → Software Template (Storage Bucket)
+  │     └─ Abre PR no repo existente do projeto (usando o OAuth do próprio dev) com:
+  │          • crossplane/resources/<namespace>/storage-buckets/<nome>/storage-bucket.yaml
+  │          • catalog/resources/<namespace>/<nome>/catalog-info.yaml (kind: Resource)
+  │
+  ├─ 2. Shift-Left no PR (GitHub Actions — RoDev-Ops/validator-bot@v1)
+  │     └─ Valida YAML Crossplane, disponibilidade global do nome no S3 e testes Kyverno
+  │
+  ├─ 3. Merge na branch padrão → Argo CD (ApplicationSet multi-repo)
+  │     └─ Descobre crossplane/resources/<namespace>/ em qualquer repo da org,
+  │        cria o namespace (se não existir) e aplica apenas APIs idp.rodevops.io/*
+  │
+  ├─ 4. Guardrails em Runtime (Kyverno 1.20 — ValidatingPolicy CEL)
+  │     └─ Bloqueia bucket público sem aprovação, exige compliance em *-prod,
+  │        valida governança/nome S3 e impede criação direta de Bucket AWS sem XR
+  │
+  ├─ 5. Provisionamento (Crossplane v2 + provider-aws-s3 v2.11.0 → Floci S3 / AWS)
+  │     └─ Cria Bucket S3 real + Criptografia AES256 + PublicAccessBlock + Versioning/Policy
+  │
+  └─ 6. Observabilidade e Ciclo de Vida no Backstage
+        ├─ Catálogo + Grafo (Owner → Resource ← Component / System)
+        ├─ Aba Kubernetes (StorageBucket XR + Bucket S3 ao vivo)
+        └─ Tela Infraestrutura (/infra): recursos agrupados por tipo + Exclusão GitOps
+             └─ Remove XR + catalog-info.yaml via PR (ou commit direto) → Argo CD prune
 ```
 
 ---
 
-## Login com GitHub (restrito à org)
+## Estrutura do Repositório
 
-- **Frontend:** `packages/app/src/modules/auth/` troca a página de login `guest` pelo botão GitHub.
+```text
+.
+├── app-config.yaml                         # Configuração do Backstage (Auth GitHub, Catálogo, K8s)
+├── packages/app/src/modules/
+│   ├── auth/                               # Login exclusivo via GitHub OAuth (sem guest)
+│   ├── home/                               # Página inicial customizada
+│   ├── infra/                              # Tela /infra agrupada por tipo + exclusão GitOps
+│   └── nav/                                # Menu lateral (Home, Catálogo, Infraestrutura, Create)
+├── templates/storage-bucket/               # Software Template self-service de StorageBucket
+│   ├── template.yaml
+│   └── skeleton/
+│       ├── xr/storage-bucket.yaml          # Manifesto Crossplane XR (idp.rodevops.io/v1alpha1)
+│       └── catalog/catalog-info.yaml       # Entidade Backstage (kind: Resource, s3-bucket)
+├── crossplane/
+│   ├── storage-bucket/
+│   │   ├── definition.yaml                 # XRD v2 Namespaced (default: composition-aws)
+│   │   ├── composition-aws.yaml            # Composition S3 real (provider-aws-s3 v2 / Floci / AWS)
+│   │   ├── composition.yaml                # Composition mock em ConfigMap (referência/logs-app)
+│   │   └── xr-example.yaml                 # Exemplo de XR
+│   └── floci/
+│       ├── provider-aws-s3.yaml            # Provider Upjet AWS S3 v2.11.0
+│       └── provider-config-floci.yaml      # Secret + ClusterProviderConfig apontando para Floci
+├── policies/                               # Guardrails Kyverno 1.20 (ValidatingPolicy CEL)
+│   ├── kustomization.yaml                  # Aplica RBAC + todas as 5 policies (kubectl apply -k)
+│   ├── rbac-kyverno-idp.yaml               # ClusterRole agregada para PolicyReports dos CRDs
+│   ├── deny-public-bucket-without-approval/
+│   ├── require-prod-compliance/
+│   ├── require-idp-governance/
+│   ├── validate-s3-bucket-naming/
+│   └── deny-direct-aws-buckets/
+├── k8s/
+│   ├── backstage-reader.yaml               # ServiceAccount/RBAC somente-leitura para o Backstage
+│   ├── argocd/
+│   │   ├── project-idp-infra.yaml          # AppProject restrito (apenas idp.rodevops.io/*)
+│   │   └── applicationset-infra.yaml       # ApplicationSet multi-repo (scmProvider + git)
+│   └── floci/
+│       └── floci.yaml                      # Floci S3 (:4566 / NodePort 30566) + Floci UI (:4500 / 30500)
+├── scripts/
+│   ├── k8s-env.sh                          # Exporta K8S_URL e K8S_SA_TOKEN para o Backstage
+│   └── argocd-github-auth.sh               # Cria Secrets GitHub do Argo CD a partir do .env
+├── catalog/logs-app.yaml                   # Exemplo local de Resource no catálogo
+└── .github/workflows/pr-guard.yml          # Workflow do validation-bot (RoDev-Ops/validator-bot@v1)
+```
+
+---
+
+## Pré-requisitos e Como Rodar Localmente
+
+- **Node 24** (`nvm use 24`) e **Yarn 4**
+- Cluster local **`kind`** chamado `platform` (contexto `kind-platform`) com:
+  - **Crossplane `2.5.0`** (`crossplane-system`)
+  - **Kyverno `1.20.0`** (`kyverno`)
+  - **Argo CD `3.6.6`** (`argocd`)
+  - **Floci `2.7.0` + Floci UI** (`floci`)
+
+### 1. Variáveis de ambiente (`.env`)
+
+Crie um arquivo `.env` na raiz (ignorado pelo git) com:
+
+```dotenv
+# Organização GitHub dos projetos e membros autorizados
+GITHUB_ORG=Platform-Engineering-Project
+
+# GitHub OAuth App (homepage: http://localhost:3000 | callback: http://localhost:7007/api/auth/github/handler/frame)
+AUTH_GITHUB_CLIENT_ID=...
+AUTH_GITHUB_CLIENT_SECRET=...
+
+# PAT (Classic) com escopos: repo, read:org, read:user, user:email
+GITHUB_TOKEN=...
+```
+
+> **Importante:**
+> - O escopo **`repo`** é obrigatório para que o **Argo CD** e o **Backstage** consigam listar e ler repositórios privados da org `Platform-Engineering-Project`.
+> - Os escopos **`read:org`**, **`read:user`** e **`user:email`** são obrigatórios para o `catalog.providers.githubOrg` importar os usuários e permitir o login.
+> - Se a organização tiver *OAuth App access restrictions*, autorize a OAuth App na org.
+
+### 2. Subir o Backstage
+
+```bash
+nvm use 24
+set -a; source .env; set +a
+eval "$(scripts/k8s-env.sh)"
+yarn install
+yarn start
+```
+
+Acesse **`http://localhost:3000`**.
+
+---
+
+## Login com GitHub (Restrito à Org)
+
+- **Frontend:** `packages/app/src/modules/auth/` substitui a tela `guest` pelo login com GitHub.
 - **Backend:** `plugin-auth-backend-module-github-provider` com o resolver `usernameMatchingUserEntityName`.
-- **Restrição à org:** `catalog.providers.githubOrg` importa os membros da org (`GITHUB_ORG`) como `User`;
-  só quem existe no catálogo consegue entrar.
-
-### Configuração
-1. Crie uma **OAuth App** na org (Settings → Developer settings → OAuth Apps) com
-   callback `http://localhost:7007/api/auth/github/handler/frame` e homepage `http://localhost:3000`.
-2. Crie um **PAT (Classic)** com escopos `repo`, `read:org`, `read:user`, `user:email` (usado pelo catálogo do Backstage e pelo Argo CD para listar/ler repositórios privados e membros da org).
-3. `cp .env.example .env`, preencha e carregue: `set -a; source .env; set +a`.
-4. Use **Node 24** (`nvm use 24`) e rode `yarn install && yarn start`.
-
-Se a org tiver *OAuth App access restrictions*, autorize a OAuth App na org.
+- **Restrição à org:** `catalog.providers.githubOrg` importa os membros de `GITHUB_ORG` como entidades `User`; apenas membros importados conseguem autenticar.
 
 ---
 
-## Self-Service de StorageBucket (Software Template)
+## Self-Service e Tela de Infraestrutura no Backstage
 
-- **Template:** `templates/storage-bucket/template.yaml` (registrado em `catalog.locations`).
-- **Fluxo GitOps multi-repo (por projeto):** ao preencher **Create → Storage Bucket (Crossplane)**, o dev escolhe o repositório existente do seu projeto na org `Platform-Engineering-Project` (o PR é aberto com o token OAuth do próprio dev, respeitando as permissões de acesso do GitHub) e o Backstage gera:
-  - `crossplane/resources/<namespace>/storage-buckets/<nome>/storage-bucket.yaml` (XR Crossplane `StorageBucket`)
-  - `catalog/resources/<namespace>/<nome>/catalog-info.yaml` (entidade `kind: Resource`, `spec.type: s3-bucket`)
-- **Descoberta automática no catálogo:**
-  - `catalog.providers.github.idpProjects` importa os projetos da org (`/catalog-info.yaml`) como `Component`.
-  - `catalog.providers.github.idpResources` varre `catalog/**/catalog-info.yaml` na org (`GITHUB_ORG`) a cada 2 minutos, importando os novos recursos após o merge do PR.
-  - Se o repositório de destino for **privado**, o `GITHUB_TOKEN` (PAT) precisa do escopo `repo` para o catálogo e o Argo CD lerem os arquivos.
-- **Validação automática nos PRs:** `.github/workflows/pr-guard.yml` executa `RoDev-Ops/validator-bot@v1` nos PRs, validando manifestos Crossplane, disponibilidade do nome do bucket no S3 e políticas Kyverno.
-  - Para ativar o `PR Guard` nos repositórios de projetos dos devs, adicione o mesmo `.github/workflows/pr-guard.yml` no repositório do projeto (ou configure um workflow reutilizável/ruleset na org).
-  - Se o repositório `RoDev-Ops/validator-bot` for privado, habilite em *Settings → Actions → General → Access* a opção **Accessible from repositories in the 'RoDev-Ops' organization**.
+### Solicitar Recurso (`Create → Storage Bucket (Crossplane)`)
+- **Template:** `templates/storage-bucket/template.yaml`.
+- O dev escolhe o repositório existente do seu projeto na org `Platform-Engineering-Project` e preenche nome, namespace, time, região, versionamento, acesso público, `owner`, `system` e `dependencyOf` (*Consumido por*, que conecta o `Resource` aos `Component`s no **Catalog Graph**).
+- O Pull Request é aberto usando o **token OAuth do próprio dev** (`USER_OAUTH_TOKEN`), garantindo que cada pessoa só consiga alocar infraestrutura em repositórios aos quais tem permissão no GitHub.
+- Arquivos gerados no PR:
+  - `crossplane/resources/<namespace>/storage-buckets/<nome>/storage-bucket.yaml`
+  - `catalog/resources/<namespace>/<nome>/catalog-info.yaml` (`kind: Resource`, `spec.type: s3-bucket`, com annotations `idp.rodevops.io/xr-path`, `idp.rodevops.io/catalog-path`, `idp.rodevops.io/region` e `idp.rodevops.io/team`).
+
+### Descoberta Automática no Catálogo (`app-config.yaml`)
+- `catalog.providers.github.idpProjects`: importa `/catalog-info.yaml` na raiz dos repos da org como `Component` (a cada 5 min).
+- `catalog.providers.github.idpResources`: varre `/catalog/**/catalog-info.yaml` em todos os repos da org (a cada 2 min), importando novos `Resource`s automaticamente após o merge.
+
+### Tela Infraestrutura (`/infra`) e Exclusão GitOps
+- Implementada em `packages/app/src/modules/infra/` e acessível pelo menu lateral (**Infraestrutura**).
+- Lista todos os `kind: Resource` do catálogo **agrupados automaticamente por `spec.type`** (ex.: *Buckets S3* hoje; *Bancos PostgreSQL*, *Caches Redis*, *Filas SQS*, etc. no futuro sem alterar o frontend), com cards de resumo, busca textual, filtro por tipo, links de `Owner`/`Consumido por` e atalho para a aba **Kubernetes**.
+- **Exclusão GitOps:** o botão de lixeira abre um modal de confirmação (exigindo digitar o nome do recurso) e remove o XR + `catalog-info.yaml` em um único commit atômico via API GitHub usando o OAuth do usuário logado, em dois modos:
+  1. **Pull Request GitOps (Recomendado):** abre PR de remoção; ao mergear, o Argo CD faz `prune` do XR no cluster, o Crossplane apaga o bucket real e o Backstage limpa o catálogo.
+  2. **Commit direto na branch padrão:** remove direto na branch principal (útil para testes sem branch protection).
 
 ---
 
-## GitOps multi-repo com Argo CD
+## Validação Shift-Left nos PRs (`validation-bot`)
 
-O cluster `kind-platform` roda **Argo CD** configurado para descobrir automaticamente recursos Crossplane em **qualquer repositório da org `Platform-Engineering-Project`** que possua `crossplane/resources/<namespace>/...` na branch padrão:
+- Workflow: `.github/workflows/pr-guard.yml`, executando `RoDev-Ops/validator-bot@v1` (repositório irmão `../validation-bot`) em todo Pull Request.
+- Valida automaticamente:
+  - **Crossplane:** sintaxe YAML, campos obrigatórios de `Composition`/`XRD` e `crossplane render`.
+  - **Nome do bucket S3:** formato (3–63 chars) e disponibilidade global no S3 para `StorageBucket` novos.
+  - **Kyverno:** executa `kyverno test .` quando arquivos em `policies/` são alterados.
+- Para ativar o `PR Guard` nos repositórios de projetos dos devs, inclua o mesmo `.github/workflows/pr-guard.yml` no repositório do projeto (ou configure um workflow reutilizável/ruleset na org).
 
-- **`k8s/argocd/project-idp-infra.yaml`**: `AppProject` (`idp-infra`) que restringe os repositórios a `https://github.com/Platform-Engineering-Project/*`, bloqueia namespaces de sistema (`kube-*`, `argocd`, `crossplane-system`, `kyverno`, `backstage`) e permite sincronizar **apenas** recursos da API da plataforma (`idp.rodevops.io/*`) + criação automática de `Namespace` (`CreateNamespace=true`).
-- **`k8s/argocd/applicationset-infra.yaml`**: `ApplicationSet` (`matrix` de `scmProvider` GitHub + `git` directories `crossplane/resources/*`) que cria automaticamente uma `Application` por `(repositório, namespace)` com `directory.recurse: true` e `CreateNamespace=true` — pronto para evoluir para novos tipos (bancos, filas, caches) dentro de `crossplane/resources/<namespace>/`.
-- **`scripts/argocd-github-auth.sh`**: cria os Secrets `github-token` e `github-org-creds` no namespace `argocd` a partir do `.env`.
+---
 
-### Reaplicar / acessar a UI do Argo CD
+## GitOps Multi-Repo com Argo CD
+
+O Argo CD no cluster `kind-platform` reconcilia automaticamente recursos Crossplane de **qualquer repositório da org `Platform-Engineering-Project`** que contenha `crossplane/resources/<namespace>/...` na branch padrão:
+
+- **`k8s/argocd/project-idp-infra.yaml`** (`AppProject/idp-infra`):
+  - Restringe origens a `https://github.com/Platform-Engineering-Project/*`.
+  - Bloqueia namespaces de sistema (`kube-*`, `argocd`, `crossplane-system`, `kyverno`, `backstage`).
+  - Permite sincronizar **apenas** recursos `idp.rodevops.io/*` (+ `Namespace` para `CreateNamespace=true`).
+- **`k8s/argocd/applicationset-infra.yaml`** (`ApplicationSet/idp-infra-resources`):
+  - `matrix` de `scmProvider` (GitHub, `cloneProtocol: https`, `requeueAfterSeconds: 60`, `pathsExist: [crossplane/resources]`) + `git` directories (`crossplane/resources/*`).
+  - Cria uma `Application` por `(repositório, namespace)` com `directory.recurse: true`, `CreateNamespace=true`, `prune: true` e `selfHeal: true`.
+- **`scripts/argocd-github-auth.sh`**: cria/atualiza os Secrets `github-token` e `github-org-creds` no namespace `argocd` a partir do `.env` e alerta caso falte o escopo `repo`.
+
+### Reaplicar e acessar o Argo CD
 
 ```bash
 scripts/argocd-github-auth.sh
 kubectl apply -f k8s/argocd/project-idp-infra.yaml
 kubectl apply -f k8s/argocd/applicationset-infra.yaml
 
-# Senha inicial do admin e acesso local em http://localhost:8080
+# Senha do usuário admin e acesso local em http://localhost:8080
 kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d; echo
 kubectl -n argocd port-forward svc/argocd-server 8080:80
 ```
 
 ---
 
-## Provisionamento real de S3 com Floci (Crossplane v2)
+## Provisionamento Real de S3 com Crossplane v2 + Floci
 
-O cluster `kind-platform` roda o **Floci** (`floci.io`, emulador AWS leve na porta `4566`) integrado ao `provider-aws-s3` v2 (`s3.aws.m.upbound.io`, Managed Resources namespaced):
+Em vez de simular buckets com `ConfigMap`, o cluster provisiona **buckets S3 reais** no **Floci** (`floci.io`), usando Managed Resources nativamente **namespaced** (`s3.aws.m.upbound.io/v1beta1`) compatíveis com Crossplane v2:
 
-- **`k8s/floci/floci.yaml`**: implanta o Floci no namespace `floci` (`http://floci.floci.svc.cluster.local:4566`).
-- **`crossplane/floci/provider-aws-s3.yaml`**: instala o provider Upjet AWS S3 v2 (`v2.11.0`, com suporte a `taggingAPI: S3` para emuladores S3 como Floci).
-- **`crossplane/floci/provider-config-floci.yaml`**: `ClusterProviderConfig/default` apontando `s3`/`s3control`/`sts`/`iam` para o Floci com `s3_use_path_style: true` e credenciais fictícias (`test`/`test`). Em produção (AWS real), basta trocar esse `ClusterProviderConfig` sem alterar a Composition nem os XRs.
-- **`crossplane/storage-bucket/composition-aws.yaml`**: Composition padrão do `StorageBucket` (`defaultCompositionRef` em `definition.yaml`), que cria `Bucket` (com `forceDestroy: true` e tags), `BucketServerSideEncryptionConfiguration` (`AES256`), `BucketPublicAccessBlock`, e opcionalmente `BucketVersioning` e `BucketPolicy`.
+- **`k8s/floci/floci.yaml`**:
+  - **Floci (API S3):** `http://floci.floci.svc.cluster.local:4566` (externo: `NodePort 30566`).
+  - **Floci UI (Interface Web):** conectada ao Floci interno (externo: `NodePort 30500`).
+- **`crossplane/floci/provider-aws-s3.yaml`**: `xpkg.crossplane.io/crossplane-contrib/provider-aws-s3:v2.11.0` (com `provider-family-aws:v2.11.0`).
+- **`crossplane/floci/provider-config-floci.yaml`**: `ClusterProviderConfig/default` apontando `s3`, `s3control`, `sts` e `iam` para o Floci com `s3_use_path_style: true` e credenciais `test`/`test`. Em produção (AWS real), basta substituir apenas esse `ClusterProviderConfig`.
+- **`crossplane/storage-bucket/composition-aws.yaml`**: Composition padrão do XRD (`defaultCompositionRef` em `definition.yaml`), criando:
+  - `Bucket` (`forceDestroy: true`, `taggingAPI: S3`, tags `team`, `owner`, `managed-by: crossplane`)
+  - `BucketServerSideEncryptionConfiguration` (`AES256`, `bucketKeyEnabled: true`)
+  - `BucketPublicAccessBlock` (bloqueado por padrão)
+  - `BucketVersioning` (quando `spec.versioning: true`)
+  - `BucketPolicy` de leitura pública (quando `spec.publicAccess: true`)
+- **`k8s/backstage-reader.yaml` + `app-config.yaml`**: RBAC e `customResources` incluem `storagebuckets` (`idp.rodevops.io/v1alpha1`) e `buckets` (`s3.aws.m.upbound.io/v1beta1`) na aba **Kubernetes**.
 
-### Inspecionar buckets S3 no Floci localmente
+### Acessar Floci UI e API S3 localmente
 
 ```bash
-kubectl -n floci port-forward svc/floci 4566:4566
+NODE_IP=$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
 
-# Em outro terminal (qualquer credencial fictícia é aceita pelo Floci):
+# Interface Web Floci UI:
+echo "http://${NODE_IP}:30500"
+
+# Listar buckets via AWS CLI / curl:
+curl "http://${NODE_IP}:30566/"
 AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test AWS_DEFAULT_REGION=sa-east-1 \
-  aws --endpoint-url http://localhost:4566 s3 ls
+  aws --endpoint-url "http://${NODE_IP}:30566" s3 ls
 ```
+
+---
+
+## Governança e Guardrails com Kyverno 1.20
+
+Todas as policies usam **`ValidatingPolicy` (`policies.kyverno.io/v1`) com CEL**, compatível com Kyverno 1.20 (que removeu `ClusterPolicy`), com `validationActions: [Deny]` e `evaluation.background.enabled: true` (gerando `PolicyReport` automaticamente).
+
+| Policy | Alvo | O que garante |
+| --- | --- | --- |
+| `deny-public-bucket-without-approval` | `StorageBucket` | Bloqueia `spec.publicAccess=true` em `*-prod` (sem exceção) e fora de prod exige annotation `idp.rodevops.io/public-access-approved: "true"`. |
+| `require-prod-compliance` | `StorageBucket` (`*-prod`) | Em produção, exige `spec.versioning=true` e `spec.region == "sa-east-1"` (LGPD). |
+| `require-idp-governance` | `StorageBucket` | Exige `spec.owner` preenchido, `spec.team` em formato DNS-1123 (`^[a-z0-9-]+$`), label `backstage.io/kubernetes-id` e proíbe namespaces reservados da plataforma. |
+| `validate-s3-bucket-naming` | `StorageBucket` | Valida que `<namespace>-<name>` tem entre 3 e 63 caracteres válidos no S3. |
+| `deny-direct-aws-buckets` | `Bucket` (`s3.aws.m.upbound.io`) | Bloqueia criação direta de `Bucket` AWS sem `ownerReferences` de um `StorageBucket` (`idp.rodevops.io`), impedindo bypass dos guardrails da plataforma. |
+
+### Aplicar, inspecionar relatórios e testar policies
+
+```bash
+# Aplicar RBAC agregado (para PolicyReports) + todas as 5 policies
+kubectl apply -k policies/
+
+# Verificar status READY e relatórios de conformidade no cluster
+kubectl get validatingpolicies
+kubectl get policyreports -A
+
+# Rodar os testes declarativos (usado também no CI pelo validation-bot)
+kyverno test policies/
+```
+
+---
+
+## Evoluindo a Plataforma para Novos Recursos
+
+Para adicionar um novo recurso de infraestrutura (ex.: `PostgresDatabase`, `RedisCache`, `SqsQueue`):
+1. Crie o XRD + Composition no API group **`idp.rodevops.io/v1alpha1`** (`scope: Namespaced`).
+2. Crie o Software Template em `templates/<recurso>/` gravando o XR em `crossplane/resources/<namespace>/<tipo>/<nome>/` e o `Resource` em `catalog/resources/<namespace>/<nome>/catalog-info.yaml` (com `idp.rodevops.io/xr-path` e `idp.rodevops.io/catalog-path`).
+3. **Nenhuma mudança é necessária** no Argo CD (`ApplicationSet` + `AppProject`) nem na tela **Infraestrutura** (`/infra`): ambos descobrem, agrupam por tipo, sincronizam e suportam exclusão GitOps automaticamente.

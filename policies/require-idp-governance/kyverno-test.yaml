@@ -1,0 +1,19 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: require-idp-governance
+policies:
+  - require-idp-governance.yaml
+resources:
+  - resources.yaml
+results:
+  - policy: require-idp-governance
+    isValidatingPolicy: true
+    kind: StorageBucket
+    resources: [valid-governed-bucket]
+    result: pass
+  - policy: require-idp-governance
+    isValidatingPolicy: true
+    kind: StorageBucket
+    resources: [missing-owner-bucket, missing-k8s-id-bucket, reserved-ns-bucket]
+    result: fail

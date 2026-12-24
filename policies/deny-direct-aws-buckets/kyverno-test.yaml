@@ -1,0 +1,19 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: deny-direct-aws-buckets
+policies:
+  - deny-direct-aws-buckets.yaml
+resources:
+  - resources.yaml
+results:
+  - policy: deny-direct-aws-buckets
+    isValidatingPolicy: true
+    kind: Bucket
+    resources: [time-pagamentos-managed]
+    result: pass
+  - policy: deny-direct-aws-buckets
+    isValidatingPolicy: true
+    kind: Bucket
+    resources: [rogue-direct-bucket]
+    result: fail

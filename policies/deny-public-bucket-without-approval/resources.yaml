@@ -1,0 +1,56 @@
+apiVersion: idp.rodevops.io/v1alpha1
+kind: StorageBucket
+metadata:
+  name: private-bucket
+  namespace: time-pagamentos
+  labels:
+    backstage.io/kubernetes-id: time-pagamentos-private-bucket
+spec:
+  team: pagamentos
+  owner: RoDev-Ops
+  region: sa-east-1
+  publicAccess: false
+---
+apiVersion: idp.rodevops.io/v1alpha1
+kind: StorageBucket
+metadata:
+  name: approved-public-bucket
+  namespace: time-marketing-dev
+  annotations:
+    idp.rodevops.io/public-access-approved: "true"
+  labels:
+    backstage.io/kubernetes-id: time-marketing-dev-approved-public-bucket
+spec:
+  team: marketing
+  owner: RoDev-Ops
+  region: sa-east-1
+  publicAccess: true
+---
+apiVersion: idp.rodevops.io/v1alpha1
+kind: StorageBucket
+metadata:
+  name: unapproved-public-bucket
+  namespace: time-pagamentos
+  labels:
+    backstage.io/kubernetes-id: time-pagamentos-unapproved-public-bucket
+spec:
+  team: pagamentos
+  owner: RoDev-Ops
+  region: sa-east-1
+  publicAccess: true
+---
+apiVersion: idp.rodevops.io/v1alpha1
+kind: StorageBucket
+metadata:
+  name: prod-public-bucket
+  namespace: pagamentos-prod
+  annotations:
+    idp.rodevops.io/public-access-approved: "true"
+  labels:
+    backstage.io/kubernetes-id: pagamentos-prod-prod-public-bucket
+spec:
+  team: pagamentos
+  owner: RoDev-Ops
+  region: sa-east-1
+  versioning: true
+  publicAccess: true
