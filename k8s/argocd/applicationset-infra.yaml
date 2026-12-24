@@ -14,6 +14,7 @@ spec:
     - matrix:
         generators:
           - scmProvider:
+              cloneProtocol: https
               requeueAfterSeconds: 60
               github:
                 organization: Platform-Engineering-Project

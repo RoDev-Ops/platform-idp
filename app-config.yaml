@@ -263,6 +263,9 @@ kubernetes:
     - group: idp.rodevops.io
       apiVersion: v1alpha1
       plural: storagebuckets
+    - group: s3.aws.m.upbound.io
+      apiVersion: v1beta1
+      plural: buckets
 
 # see https://backstage.io/docs/permissions/getting-started for more on the permission framework
 permission:

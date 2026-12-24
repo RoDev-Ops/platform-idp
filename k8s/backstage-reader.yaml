@@ -37,11 +37,14 @@ rules:
   - apiGroups: [metrics.k8s.io]
     resources: [pods]
     verbs: [get, list]
-  # Recursos do IdP / Crossplane (XRs, objetos compostos)
+  # Recursos do IdP / Crossplane (XRs, objetos compostos e S3 via Upbound/Floci)
   - apiGroups: [idp.rodevops.io]
     resources: ['*']
     verbs: [get, list, watch]
   - apiGroups: [kubernetes.m.crossplane.io]
+    resources: ['*']
+    verbs: [get, list, watch]
+  - apiGroups: [s3.aws.m.upbound.io]
     resources: ['*']
     verbs: [get, list, watch]
 ---

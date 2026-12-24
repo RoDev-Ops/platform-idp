@@ -5,6 +5,8 @@ metadata:
 spec:
   group: idp.rodevops.io
   scope: Namespaced   # Crossplane 2.x: o XR vive num namespace (sem claims)
+  defaultCompositionRef:
+    name: storagebuckets.aws.idp.rodevops.io
   names:
     kind: StorageBucket
     plural: storagebuckets

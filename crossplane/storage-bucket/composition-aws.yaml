@@ -1,3 +1,6 @@
+# Composition AWS S3 (Crossplane v2 — Managed Resources namespaced via provider-aws-s3 v2).
+# Funciona tanto com o emulador local Floci (crossplane/floci/provider-config-floci.yaml)
+# quanto com a AWS real, bastando apontar o ClusterProviderConfig `default`.
 apiVersion: apiextensions.crossplane.io/v1
 kind: Composition
 metadata:
@@ -20,68 +23,132 @@ spec:
         inline:
           template: |
             {{- $xr := .observed.composite.resource }}
+            {{- $ns := $xr.metadata.namespace }}
             {{- /* Nome globalmente único no S3: <namespace>-<nome-do-xr> */}}
-            {{- $name := printf "%s-%s" $xr.metadata.namespace $xr.metadata.name }}
+            {{- $name := printf "%s-%s" $ns $xr.metadata.name }}
             {{- $public := $xr.spec.publicAccess | default false }}
+            {{- $k8sId := $xr.metadata.labels | default dict | dig "backstage.io/kubernetes-id" $xr.metadata.name }}
             ---
-            apiVersion: s3.aws.crossplane.io/v1beta1
+            apiVersion: s3.aws.m.upbound.io/v1beta1
             kind: Bucket
             metadata:
               name: {{ $name }}
+              namespace: {{ $ns }}
               annotations:
                 {{ setResourceNameAnnotation "bucket" }}
                 crossplane.io/external-name: {{ $name }}
+              labels:
+                team: {{ $xr.spec.team | quote }}
+                backstage.io/kubernetes-id: {{ $k8sId | quote }}
             spec:
               providerConfigRef:
+                kind: ClusterProviderConfig
                 name: default
               forProvider:
-                locationConstraint: {{ $xr.spec.region }}
-                # Criptografia SSE-S3 sempre ligada (não configurável pelo usuário)
-                serverSideEncryptionConfiguration:
-                  rules:
-                    - applyServerSideEncryptionByDefault:
-                        sseAlgorithm: AES256
-                      bucketKeyEnabled: true
-                # Acesso público bloqueado, a menos que spec.publicAccess=true
-                publicAccessBlockConfiguration:
-                  blockPublicAcls: {{ not $public }}
-                  blockPublicPolicy: {{ not $public }}
-                  ignorePublicAcls: {{ not $public }}
-                  restrictPublicBuckets: {{ not $public }}
-                {{- if $xr.spec.versioning }}
+                region: {{ $xr.spec.region }}
+                forceDestroy: true
+                tags:
+                  team: {{ $xr.spec.team | quote }}
+                  owner: {{ $xr.spec.owner | default "unknown" | quote }}
+                  managed-by: crossplane
+            ---
+            apiVersion: s3.aws.m.upbound.io/v1beta1
+            kind: BucketServerSideEncryptionConfiguration
+            metadata:
+              name: {{ $name }}-encryption
+              namespace: {{ $ns }}
+              annotations:
+                {{ setResourceNameAnnotation "bucket-encryption" }}
+              labels:
+                backstage.io/kubernetes-id: {{ $k8sId | quote }}
+            spec:
+              providerConfigRef:
+                kind: ClusterProviderConfig
+                name: default
+              forProvider:
+                region: {{ $xr.spec.region }}
+                bucketSelector:
+                  matchControllerRef: true
+                rule:
+                  - applyServerSideEncryptionByDefault:
+                      sseAlgorithm: AES256
+                    bucketKeyEnabled: true
+            ---
+            apiVersion: s3.aws.m.upbound.io/v1beta1
+            kind: BucketPublicAccessBlock
+            metadata:
+              name: {{ $name }}-pab
+              namespace: {{ $ns }}
+              annotations:
+                {{ setResourceNameAnnotation "bucket-public-access-block" }}
+              labels:
+                backstage.io/kubernetes-id: {{ $k8sId | quote }}
+            spec:
+              providerConfigRef:
+                kind: ClusterProviderConfig
+                name: default
+              forProvider:
+                region: {{ $xr.spec.region }}
+                bucketSelector:
+                  matchControllerRef: true
+                blockPublicAcls: {{ not $public }}
+                blockPublicPolicy: {{ not $public }}
+                ignorePublicAcls: {{ not $public }}
+                restrictPublicBuckets: {{ not $public }}
+            {{- if $xr.spec.versioning }}
+            ---
+            apiVersion: s3.aws.m.upbound.io/v1beta1
+            kind: BucketVersioning
+            metadata:
+              name: {{ $name }}-versioning
+              namespace: {{ $ns }}
+              annotations:
+                {{ setResourceNameAnnotation "bucket-versioning" }}
+              labels:
+                backstage.io/kubernetes-id: {{ $k8sId | quote }}
+            spec:
+              providerConfigRef:
+                kind: ClusterProviderConfig
+                name: default
+              forProvider:
+                region: {{ $xr.spec.region }}
+                bucketSelector:
+                  matchControllerRef: true
                 versioningConfiguration:
                   status: Enabled
-                {{- end }}
-                tagging:
-                  tagSet:
-                    - key: team
-                      value: {{ $xr.spec.team | quote }}
-                    - key: owner
-                      value: {{ $xr.spec.owner | default "unknown" | quote }}
-                    - key: managed-by
-                      value: crossplane
+            {{- end }}
             {{- if $public }}
             ---
-            apiVersion: s3.aws.crossplane.io/v1alpha3
+            apiVersion: s3.aws.m.upbound.io/v1beta1
             kind: BucketPolicy
             metadata:
               name: {{ $name }}-public-read
+              namespace: {{ $ns }}
               annotations:
                 {{ setResourceNameAnnotation "public-read-policy" }}
+              labels:
+                backstage.io/kubernetes-id: {{ $k8sId | quote }}
             spec:
               providerConfigRef:
+                kind: ClusterProviderConfig
                 name: default
               forProvider:
-                bucketName: {{ $name }}
-                policy:
-                  version: "2012-10-17"
-                  statements:
-                    - sid: PublicRead
-                      effect: Allow
-                      principal:
-                        allowAnon: true
-                      action: ["s3:GetObject"]
-                      resource: ["arn:aws:s3:::{{ $name }}/*"]
+                region: {{ $xr.spec.region }}
+                bucketSelector:
+                  matchControllerRef: true
+                policy: |
+                  {
+                    "Version": "2012-10-17",
+                    "Statement": [
+                      {
+                        "Sid": "PublicRead",
+                        "Effect": "Allow",
+                        "Principal": "*",
+                        "Action": ["s3:GetObject"],
+                        "Resource": ["arn:aws:s3:::{{ $name }}/*"]
+                      }
+                    ]
+                  }
             {{- end }}
             ---
             apiVersion: {{ $xr.apiVersion }}

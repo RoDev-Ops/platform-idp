@@ -21,7 +21,7 @@ yarn start
 ### Configuração
 1. Crie uma **OAuth App** na org (Settings → Developer settings → OAuth Apps) com
    callback `http://localhost:7007/api/auth/github/handler/frame` e homepage `http://localhost:3000`.
-2. Crie um **PAT** com escopos `read:org`, `read:user`, `user:email` (usado pelo catálogo).
+2. Crie um **PAT (Classic)** com escopos `repo`, `read:org`, `read:user`, `user:email` (usado pelo catálogo do Backstage e pelo Argo CD para listar/ler repositórios privados e membros da org).
 3. `cp .env.example .env`, preencha e carregue: `set -a; source .env; set +a`.
 4. Use **Node 24** (`nvm use 24`) e rode `yarn install && yarn start`.
 
@@ -63,4 +63,25 @@ kubectl apply -f k8s/argocd/applicationset-infra.yaml
 # Senha inicial do admin e acesso local em http://localhost:8080
 kubectl -n argocd get secret argocd-initial-admin-secret -o jsonpath='{.data.password}' | base64 -d; echo
 kubectl -n argocd port-forward svc/argocd-server 8080:80
+```
+
+---
+
+## Provisionamento real de S3 com Floci (Crossplane v2)
+
+O cluster `kind-platform` roda o **Floci** (`floci.io`, emulador AWS leve na porta `4566`) integrado ao `provider-aws-s3` v2 (`s3.aws.m.upbound.io`, Managed Resources namespaced):
+
+- **`k8s/floci/floci.yaml`**: implanta o Floci no namespace `floci` (`http://floci.floci.svc.cluster.local:4566`).
+- **`crossplane/floci/provider-aws-s3.yaml`**: instala o provider Upjet AWS S3 v2 (`v2.11.0`, com suporte a `taggingAPI: S3` para emuladores S3 como Floci).
+- **`crossplane/floci/provider-config-floci.yaml`**: `ClusterProviderConfig/default` apontando `s3`/`s3control`/`sts`/`iam` para o Floci com `s3_use_path_style: true` e credenciais fictícias (`test`/`test`). Em produção (AWS real), basta trocar esse `ClusterProviderConfig` sem alterar a Composition nem os XRs.
+- **`crossplane/storage-bucket/composition-aws.yaml`**: Composition padrão do `StorageBucket` (`defaultCompositionRef` em `definition.yaml`), que cria `Bucket` (com `forceDestroy: true` e tags), `BucketServerSideEncryptionConfiguration` (`AES256`), `BucketPublicAccessBlock`, e opcionalmente `BucketVersioning` e `BucketPolicy`.
+
+### Inspecionar buckets S3 no Floci localmente
+
+```bash
+kubectl -n floci port-forward svc/floci 4566:4566
+
+# Em outro terminal (qualquer credencial fictícia é aceita pelo Floci):
+AWS_ACCESS_KEY_ID=test AWS_SECRET_ACCESS_KEY=test AWS_DEFAULT_REGION=sa-east-1 \
+  aws --endpoint-url http://localhost:4566 s3 ls
 ```

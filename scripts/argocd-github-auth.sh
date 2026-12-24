@@ -19,6 +19,15 @@ fi
 : "${GITHUB_ORG:?Defina GITHUB_ORG no .env ou no ambiente}"
 : "${GITHUB_TOKEN:?Defina GITHUB_TOKEN no .env ou no ambiente}"
 
+# Valida escopos do PAT antes de aplicar (sem exibir o token)
+if command -v curl >/dev/null 2>&1; then
+  scopes="$(curl -sS -D - -o /dev/null -H "Authorization: Bearer $GITHUB_TOKEN" https://api.github.com/user | grep -i '^x-oauth-scopes:' | tr -d '\r' || true)"
+  if [[ -n "$scopes" && "$scopes" != *"repo"* ]]; then
+    echo "AVISO: o GITHUB_TOKEN atual ($scopes) NÃO tem o escopo 'repo'." >&2
+    echo "Sem 'repo', o Argo CD e o Backstage não conseguem listar repositórios privados da org '${GITHUB_ORG}'." >&2
+  fi
+fi
+
 # 1) Token para a API GitHub do ApplicationSet scmProvider
 kubectl --context "$CTX" -n argocd create secret generic github-token \
   --from-literal=token="$GITHUB_TOKEN" \

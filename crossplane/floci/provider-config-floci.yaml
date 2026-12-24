@@ -1,0 +1,43 @@
+# Credenciais fictícias aceitas pelo Floci (https://floci.io) + ClusterProviderConfig
+# apontando o provider-aws-s3 v2 para http://floci.floci.svc.cluster.local:4566.
+# Em produção (AWS real), basta substituir este ClusterProviderConfig por credenciais AWS reais
+# sem alterar nenhuma Composition nem nenhum XR de projeto.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: floci-aws-creds
+  namespace: crossplane-system
+type: Opaque
+stringData:
+  creds: |
+    [default]
+    aws_access_key_id = test
+    aws_secret_access_key = test
+---
+apiVersion: aws.m.upbound.io/v1beta1
+kind: ClusterProviderConfig
+metadata:
+  name: default
+spec:
+  credentials:
+    source: Secret
+    secretRef:
+      namespace: crossplane-system
+      name: floci-aws-creds
+      key: creds
+  endpoint:
+    source: Custom
+    hostnameImmutable: true
+    services:
+      - s3
+      - s3control
+      - sts
+      - iam
+    url:
+      type: Static
+      static: http://floci.floci.svc.cluster.local:4566
+  s3_use_path_style: true
+  skip_credentials_validation: true
+  skip_metadata_api_check: true
+  skip_region_validation: true
+  skip_requesting_account_id: true

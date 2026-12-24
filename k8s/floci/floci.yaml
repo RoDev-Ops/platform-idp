@@ -1,0 +1,68 @@
+# Floci (https://floci.io) — emulador AWS local leve (porta 4566) para o cluster kind-platform.
+# Endpoint interno no cluster: http://floci.floci.svc.cluster.local:4566
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: floci
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: floci
+  namespace: floci
+  labels:
+    app: floci
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: floci
+  template:
+    metadata:
+      labels:
+        app: floci
+    spec:
+      # Evita que o K8s injete FLOCI_PORT=tcp://... (colide com floci.port do Quarkus)
+      enableServiceLinks: false
+      containers:
+        - name: floci
+          image: floci/floci:latest
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: FLOCI_PORT
+              value: "4566"
+          ports:
+            - name: http
+              containerPort: 4566
+          readinessProbe:
+            tcpSocket:
+              port: 4566
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: 4566
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: floci
+  namespace: floci
+  labels:
+    app: floci
+spec:
+  type: ClusterIP
+  selector:
+    app: floci
+  ports:
+    - name: http
+      port: 4566
+      targetPort: 4566
