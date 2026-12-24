@@ -9,7 +9,14 @@ const projectRepoPickerFormField = FormFieldBlueprint.make({
   },
 });
 
+const serviceRepoFormField = FormFieldBlueprint.make({
+  name: 'service-repo-field',
+  params: {
+    field: () => import('./ServiceRepoField').then(m => m.ServiceRepoField),
+  },
+});
+
 export const scaffolderFieldsModule = createFrontendModule({
   pluginId: 'scaffolder',
-  extensions: [projectRepoPickerFormField],
+  extensions: [projectRepoPickerFormField, serviceRepoFormField],
 });

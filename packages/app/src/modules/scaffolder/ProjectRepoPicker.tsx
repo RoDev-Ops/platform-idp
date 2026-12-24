@@ -495,6 +495,12 @@ export const ProjectRepoPickerComponent = (
         )}
       />
       <FormHelperText>{helperText}</FormHelperText>
+      {selectedOption && (
+        <FormHelperText style={{ marginTop: 2 }}>
+          Namespace Kubernetes automático:{' '}
+          <strong>{selectedOption.name.toLowerCase()}</strong>
+        </FormHelperText>
+      )}
     </FormControl>
   );
 };
