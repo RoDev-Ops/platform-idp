@@ -3,7 +3,10 @@ import {
   Entity,
   RELATION_DEPENDENCY_OF,
 } from '@backstage/catalog-model';
-import { deleteInfraResourceFromGitHub } from './githubDelete';
+import {
+  deleteInfraResourceFromGitHub,
+  notifyInfraDeletionPr,
+} from './githubDelete';
 import {
   getTypeMeta,
   groupResourcesByType,
@@ -173,7 +176,7 @@ describe('deleteInfraResourceFromGitHub', () => {
     return { fetchFn: fetchFn as unknown as typeof fetch, calls };
   };
 
-  it('opens a GitOps deletion PR removing existing XR and catalog files atomically', async () => {
+  it('always opens a GitOps deletion PR (never patches main directly) removing XR and catalog files atomically', async () => {
     const xr = 'crossplane/resources/ns/storage-buckets/logs/storage-bucket.yaml';
     const cat = 'catalog/resources/ns/logs/catalog-info.yaml';
     const { fetchFn, calls } = makeMockFetch([xr, cat]);
@@ -186,15 +189,15 @@ describe('deleteInfraResourceFromGitHub', () => {
       resourceName: 'ns-logs',
       resourceType: 's3-bucket',
       namespace: 'ns',
-      mode: 'pr',
       reason: 'Bucket obsoleto',
       fetchFn,
     });
 
-    expect(result.mode).toBe('pr');
     expect(result.prNumber).toBe(42);
     expect(result.url).toBe('https://github.com/Org/App/pull/42');
     expect(result.deletedFiles).toEqual([xr, cat]);
+    expect(calls.some(c => c.method === 'PATCH')).toBe(false);
+    expect(calls.some(c => c.url.endsWith('/pulls'))).toBe(true);
 
     const treePost = calls.find(
       c => c.method === 'POST' && c.url.endsWith('/git/trees'),
@@ -208,26 +211,44 @@ describe('deleteInfraResourceFromGitHub', () => {
     });
   });
 
-  it('commits directly to default branch in direct mode', async () => {
-    const cat = 'catalog/resources/ns/logs/catalog-info.yaml';
-    const { fetchFn, calls } = makeMockFetch([cat]);
-
-    const result = await deleteInfraResourceFromGitHub({
-      token: 'gho_test',
-      owner: 'Org',
-      repo: 'App',
-      candidateFiles: [cat],
-      resourceName: 'ns-logs',
-      resourceType: 's3-bucket',
-      mode: 'direct',
-      fetchFn,
+  it('notifies platform admins after opening a deletion PR', async () => {
+    const received: Array<{ url: string; body: Record<string, unknown> }> = [];
+    const fetchFn = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      received.push({
+        url: String(input),
+        body: JSON.parse(String(init?.body ?? '{}')),
+      });
+      return { ok: true, status: 200 } as Response;
     });
 
-    expect(result.mode).toBe('direct');
-    expect(result.branch).toBe('main');
-    expect(result.deletedFiles).toEqual([cat]);
-    expect(calls.some(c => c.method === 'PATCH')).toBe(true);
-    expect(calls.some(c => c.url.endsWith('/pulls'))).toBe(false);
+    const notified = await notifyInfraDeletionPr({
+      baseUrl: 'http://localhost:7007/api/infra-notifications',
+      fetchFn: fetchFn as unknown as typeof fetch,
+      resourceName: 'go-test-api-uploads',
+      resourceType: 's3-bucket',
+      namespace: 'go-test-api',
+      repoSlug: 'Platform-Engineering-Project/go-test-api',
+      prUrl: 'https://github.com/Platform-Engineering-Project/go-test-api/pull/7',
+      prNumber: 7,
+      reason: 'Bucket não utilizado',
+    });
+
+    expect(notified).toBe(true);
+    expect(received).toEqual([
+      {
+        url: 'http://localhost:7007/api/infra-notifications/pr-review',
+        body: {
+          action: 'delete',
+          resourceName: 'go-test-api-uploads',
+          resourceType: 's3-bucket',
+          namespace: 'go-test-api',
+          repoSlug: 'Platform-Engineering-Project/go-test-api',
+          prUrl: 'https://github.com/Platform-Engineering-Project/go-test-api/pull/7',
+          prNumber: 7,
+          reason: 'Bucket não utilizado',
+        },
+      },
+    ]);
   });
 
   it('throws a clear error when none of the target files exist in repo', async () => {
@@ -241,7 +262,6 @@ describe('deleteInfraResourceFromGitHub', () => {
         candidateFiles: ['catalog/resources/ns/logs/catalog-info.yaml'],
         resourceName: 'ns-logs',
         resourceType: 's3-bucket',
-        mode: 'pr',
         fetchFn,
       }),
     ).rejects.toThrow(/Nenhum dos arquivos do recurso foi encontrado/);

@@ -256,12 +256,6 @@ export const InfraPage = () => {
   ) => {
     setDeleteTarget(null);
     setLastDeletion({ resourceName: resource.name, result });
-    if (result.mode === 'direct') {
-      // Remove otimisticamente da tela enquanto o catálogo/Argo CD sincronizam
-      setResources(prev =>
-        prev.filter(item => item.entityRef !== resource.entityRef),
-      );
-    }
   };
 
   return (
@@ -295,12 +289,13 @@ export const InfraPage = () => {
           <Box className={classes.successBanner}>
             <Box>
               <Typography variant="subtitle2">
-                {lastDeletion.result.mode === 'pr'
-                  ? `Pull Request #${lastDeletion.result.prNumber} aberto para remover "${lastDeletion.resourceName}"`
-                  : `Recurso "${lastDeletion.resourceName}" removido na branch ${lastDeletion.result.branch}`}
+                {`Pull Request #${lastDeletion.result.prNumber} aberto para excluir "${lastDeletion.resourceName}"`}
+                {lastDeletion.result.adminsNotified
+                  ? ' — Platform Admins notificados para revisão (merge ou recusa).'
+                  : '.'}
               </Typography>
               <Typography variant="body2">
-                Arquivos removidos:{' '}
+                Arquivos removidos no PR:{' '}
                 {lastDeletion.result.deletedFiles.map(f => (
                   <code key={f} style={{ marginRight: 8 }}>
                     {f}
@@ -318,9 +313,7 @@ export const InfraPage = () => {
                 rel="noopener noreferrer"
                 endIcon={<OpenInNewIcon />}
               >
-                {lastDeletion.result.mode === 'pr'
-                  ? 'Abrir Pull Request'
-                  : 'Ver Commit'}
+                Abrir Pull Request
               </Button>
               <Button size="small" onClick={() => setLastDeletion(null)}>
                 Fechar

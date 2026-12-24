@@ -77,12 +77,12 @@ export const infraNotificationsPlugin = createBackendPlugin({
 
           const actionTitle =
             action === 'delete'
-              ? `Revisão de PR (Remoção de Infra): ${resourceType} ${resourceName}`
+              ? `Revisão de PR (Exclusão de Infra): ${resourceType} ${resourceName}`
               : `Revisão de PR (Nova Infra): ${resourceType} ${resourceName}`;
 
           const actionVerb =
             action === 'delete'
-              ? 'abriu um Pull Request para REMOVER'
+              ? 'abriu um Pull Request para EXCLUIR o'
               : 'solicitou a criação do';
 
           const details: string[] = [

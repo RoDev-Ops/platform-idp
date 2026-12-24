@@ -8,15 +8,13 @@ import {
   DialogContent,
   DialogTitle,
   Divider,
-  FormControlLabel,
   Link,
-  Radio,
-  RadioGroup,
   TextField,
   Typography,
   makeStyles,
 } from '@material-ui/core';
 import DeleteOutlineIcon from '@material-ui/icons/DeleteOutline';
+import NotificationsActiveOutlinedIcon from '@material-ui/icons/NotificationsActiveOutlined';
 import OpenInNewIcon from '@material-ui/icons/OpenInNew';
 import WarningIcon from '@material-ui/icons/Warning';
 import {
@@ -25,11 +23,10 @@ import {
   useApi,
 } from '@backstage/core-plugin-api';
 import { scmAuthApiRef } from '@backstage/integration-react';
-import { catalogApiRef } from '@backstage/plugin-catalog-react';
 import {
-  DeleteMode,
   DeleteResourceResult,
   deleteInfraResourceFromGitHub,
+  notifyInfraDeletionPr,
 } from './githubDelete';
 import { InfraResourceInfo } from './resourceUtils';
 
@@ -45,6 +42,19 @@ const useStyles = makeStyles(theme => ({
         : 'rgba(244, 67, 54, 0.08)',
     border: `1px solid ${theme.palette.error.main}`,
     marginBottom: theme.spacing(2),
+  },
+  infoBox: {
+    display: 'flex',
+    gap: theme.spacing(1.25),
+    alignItems: 'flex-start',
+    padding: theme.spacing(1.25, 1.5),
+    borderRadius: theme.shape.borderRadius,
+    backgroundColor:
+      theme.palette.type === 'dark'
+        ? 'rgba(59, 130, 246, 0.12)'
+        : 'rgba(59, 130, 246, 0.08)',
+    border: '1px solid rgba(59, 130, 246, 0.35)',
+    marginTop: theme.spacing(2),
   },
   errorBox: {
     padding: theme.spacing(1.5),
@@ -95,18 +105,15 @@ export const DeleteResourceDialog = ({
 }: DeleteResourceDialogProps) => {
   const classes = useStyles();
   const scmAuthApi = useApi(scmAuthApiRef);
-  const catalogApi = useApi(catalogApiRef);
   const discoveryApi = useApi(discoveryApiRef);
   const fetchApi = useApi(fetchApiRef);
 
-  const [mode, setMode] = useState<DeleteMode>('pr');
   const [reason, setReason] = useState('');
   const [confirmName, setConfirmName] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    setMode('pr');
     setReason('');
     setConfirmName('');
     setSubmitting(false);
@@ -124,12 +131,7 @@ export const DeleteResourceDialog = ({
   const canConfirm =
     Boolean(git) && confirmName.trim() === resource.name && !submitting;
 
-  let confirmLabel = 'Excluir agora';
-  if (submitting) {
-    confirmLabel = 'Processando...';
-  } else if (mode === 'pr') {
-    confirmLabel = 'Abrir PR de remoção';
-  }
+  const confirmLabel = submitting ? 'Abrindo PR...' : 'Abrir PR de exclusão';
 
   const handleConfirm = async () => {
     if (!git) return;
@@ -150,41 +152,25 @@ export const DeleteResourceDialog = ({
         resourceName: resource.name,
         resourceType: resource.type,
         namespace: resource.namespace,
-        mode,
         reason,
       });
 
-      if (mode === 'pr' && result.url) {
-        try {
-          const baseUrl = await discoveryApi.getBaseUrl('infra-notifications');
-          await fetchApi.fetch(`${baseUrl}/pr-review`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              action: 'delete',
-              resourceName: resource.name,
-              resourceType: resource.type,
-              namespace: resource.namespace,
-              repoSlug: `${git.owner}/${git.repo}`,
-              prUrl: result.url,
-              prNumber: result.prNumber,
-              reason,
-            }),
-          });
-        } catch {
-          // A notificação para admins é best-effort e não impede o sucesso do PR
-        }
-      } else if (mode === 'direct') {
-        try {
-          await catalogApi.refreshEntity(resource.entityRef);
-        } catch {
-          // O GithubEntityProvider sincronizará no próximo ciclo mesmo se refresh falhar
-        }
-      }
+      const baseUrl = await discoveryApi.getBaseUrl('infra-notifications');
+      const adminsNotified = await notifyInfraDeletionPr({
+        baseUrl,
+        fetchFn: fetchApi.fetch,
+        resourceName: resource.name,
+        resourceType: resource.type,
+        namespace: resource.namespace,
+        repoSlug: `${git.owner}/${git.repo}`,
+        prUrl: result.url,
+        prNumber: result.prNumber,
+        reason,
+      });
 
-      onDeleted(resource, result);
+      onDeleted(resource, { ...result, adminsNotified });
     } catch (e) {
-      setError((e as Error).message || 'Falha ao remover o recurso no GitHub.');
+      setError((e as Error).message || 'Falha ao abrir PR de exclusão no GitHub.');
     } finally {
       setSubmitting(false);
     }
@@ -197,16 +183,16 @@ export const DeleteResourceDialog = ({
       maxWidth="sm"
       fullWidth
     >
-      <DialogTitle>Excluir recurso de infraestrutura</DialogTitle>
+      <DialogTitle>Solicitar exclusão de recurso de infraestrutura</DialogTitle>
       <DialogContent dividers>
         <Box className={classes.warningBox}>
           <WarningIcon color="error" />
           <Box>
             <Typography variant="subtitle2" color="error">
-              Ação de remoção GitOps (Argo CD + Crossplane)
+              Exclusão GitOps via Pull Request (Argo CD + Crossplane)
             </Typography>
             <Typography variant="body2">
-              Ao remover os manifestos da branch padrão, o{' '}
+              Após a aprovação e merge do Pull Request na branch padrão, o{' '}
               <strong>Argo CD</strong> (<code>prune: true</code>) apagará o XR
               no cluster Kubernetes, o <strong>Crossplane</strong> desalocará
               o recurso e o <strong>Backstage</strong> removerá o item do
@@ -232,7 +218,7 @@ export const DeleteResourceDialog = ({
             <Link href={git.repoUrl} target="_blank" rel="noopener noreferrer">
               {git.repoSlug} <OpenInNewIcon style={{ fontSize: 13 }} />
             </Link>{' '}
-            (branch <span className={classes.code}>{git.branch}</span>)
+            (branch base <span className={classes.code}>{git.branch}</span>)
           </Typography>
         )}
 
@@ -240,8 +226,8 @@ export const DeleteResourceDialog = ({
           <>
             <Box mt={1.5} mb={1.5}>
               <Typography variant="caption" color="textSecondary">
-                Arquivos alvo para remoção (somente os existentes na branch
-                serão apagados):
+                Arquivos alvo para remoção no Pull Request (somente os
+                existentes na branch serão apagados):
               </Typography>
               <ul className={classes.fileList}>
                 {candidateFiles.map(file => (
@@ -252,52 +238,24 @@ export const DeleteResourceDialog = ({
 
             <Divider />
 
-            <Box mt={2}>
-              <Typography variant="subtitle2" gutterBottom>
-                Modo de remoção
+            <Box className={classes.infoBox}>
+              <NotificationsActiveOutlinedIcon
+                color="primary"
+                fontSize="small"
+                style={{ marginTop: 2 }}
+              />
+              <Typography variant="body2">
+                A exclusão é sempre realizada via{' '}
+                <strong>Pull Request GitOps</strong> (commits diretos na branch
+                padrão não são permitidos). Ao confirmar, os{' '}
+                <strong>Platform Admins</strong> serão notificados
+                automaticamente para revisar e fazer merge ou recusar o PR.
               </Typography>
-              <RadioGroup
-                value={mode}
-                onChange={e => setMode(e.target.value as DeleteMode)}
-              >
-                <FormControlLabel
-                  value="pr"
-                  control={<Radio color="primary" size="small" />}
-                  label={
-                    <Box>
-                      <Typography variant="body2">
-                        <strong>Abrir Pull Request GitOps (Recomendado)</strong>
-                      </Typography>
-                      <Typography variant="caption" color="textSecondary">
-                        Cria uma branch e abre PR removendo o XR e o
-                        catalog-info.yaml para revisão antes de apagar no
-                        cluster.
-                      </Typography>
-                    </Box>
-                  }
-                />
-                <FormControlLabel
-                  value="direct"
-                  control={<Radio color="secondary" size="small" />}
-                  label={
-                    <Box>
-                      <Typography variant="body2">
-                        <strong>Remover direto na branch padrão</strong>
-                      </Typography>
-                      <Typography variant="caption" color="textSecondary">
-                        Commita a remoção diretamente em{' '}
-                        <span className={classes.code}>{git.branch}</span>{' '}
-                        (requer permissão de push sem branch protection).
-                      </Typography>
-                    </Box>
-                  }
-                />
-              </RadioGroup>
             </Box>
 
             <Box mt={2}>
               <TextField
-                label="Motivo da remoção (opcional)"
+                label="Motivo da exclusão (opcional)"
                 variant="outlined"
                 size="small"
                 fullWidth

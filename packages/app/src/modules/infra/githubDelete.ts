@@ -1,5 +1,3 @@
-export type DeleteMode = 'pr' | 'direct';
-
 export interface DeleteResourceParams {
   token: string;
   owner: string;
@@ -9,17 +7,28 @@ export interface DeleteResourceParams {
   resourceName: string;
   resourceType: string;
   namespace?: string;
-  mode: DeleteMode;
   reason?: string;
   fetchFn?: typeof fetch;
 }
 
 export interface DeleteResourceResult {
-  mode: DeleteMode;
   url: string;
   branch: string;
-  prNumber?: number;
+  prNumber: number;
   deletedFiles: string[];
+  adminsNotified?: boolean;
+}
+
+export interface NotifyInfraDeletionPrParams {
+  baseUrl: string;
+  fetchFn: typeof fetch;
+  resourceName: string;
+  resourceType: string;
+  namespace?: string;
+  repoSlug: string;
+  prUrl: string;
+  prNumber: number;
+  reason?: string;
 }
 
 interface GitHubTreeEntry {
@@ -63,7 +72,7 @@ async function ghRequest<T>(
     }
     if (res.status === 403) {
       throw new Error(
-        `Sem permissão no repositório GitHub (${apiMessage || 'HTTP 403'}). Verifique se você tem acesso de escrita ou use o modo Pull Request caso a branch seja protegida.`,
+        `Sem permissão no repositório GitHub (${apiMessage || 'HTTP 403'}). Verifique se você tem acesso de escrita para abrir Pull Requests neste repositório.`,
       );
     }
     if (res.status === 404) {
@@ -73,7 +82,7 @@ async function ghRequest<T>(
     }
     if (res.status === 422) {
       throw new Error(
-        `GitHub recusou a operação (${apiMessage || 'HTTP 422'}). Verifique se já existe um PR/branch de remoção aberto ou se a branch padrão está protegida.`,
+        `GitHub recusou a operação (${apiMessage || 'HTTP 422'}). Verifique se já existe um PR/branch de remoção aberto.`,
       );
     }
     throw new Error(
@@ -93,8 +102,9 @@ function sanitizeBranchSegment(value: string): string {
 }
 
 /**
- * Remove um recurso de infraestrutura via GitOps no repositório GitHub de origem,
- * deletando o manifesto Crossplane (XR) e o catalog-info.yaml em um único commit atômico.
+ * Solicita a exclusão de um recurso de infraestrutura via GitOps abrindo sempre
+ * um Pull Request no repositório GitHub de origem, deletando o manifesto Crossplane (XR)
+ * e o catalog-info.yaml em um único commit atômico para revisão dos Platform Admins.
  */
 export async function deleteInfraResourceFromGitHub(
   params: DeleteResourceParams,
@@ -107,7 +117,6 @@ export async function deleteInfraResourceFromGitHub(
     resourceName,
     resourceType,
     namespace,
-    mode,
     reason,
     fetchFn = globalThis.fetch.bind(globalThis),
   } = params;
@@ -199,28 +208,7 @@ export async function deleteInfraResourceFromGitHub(
     },
   );
 
-  // 6a. Modo commit direto na branch padrão
-  if (mode === 'direct') {
-    await ghRequest(
-      fetchFn,
-      token,
-      `${repoPrefix}/git/refs/heads/${encodeURIComponent(baseBranch)}`,
-      {
-        method: 'PATCH',
-        body: JSON.stringify({ sha: newCommit.sha }),
-      },
-    );
-    return {
-      mode: 'direct',
-      branch: baseBranch,
-      url:
-        newCommit.html_url ||
-        `https://github.com/${owner}/${repo}/commit/${newCommit.sha}`,
-      deletedFiles: filesToDelete,
-    };
-  }
-
-  // 6b. Modo Pull Request GitOps (recomendado)
+  // 6. Cria branch dedicada e abre Pull Request GitOps (nunca commita direto na main)
   const suffix = Date.now().toString(36).slice(-5);
   const headBranch = `idp/delete-${sanitizeBranchSegment(resourceName)}-${suffix}`;
 
@@ -233,9 +221,9 @@ export async function deleteInfraResourceFromGitHub(
   });
 
   const prBody = [
-    `## Remoção de Recurso de Infraestrutura (Self-Service IdP)`,
+    `## Exclusão de Recurso de Infraestrutura (Self-Service IdP)`,
     '',
-    `Solicitada pela tela **Infraestrutura** do Backstage.`,
+    `Solicitada pela tela **Infraestrutura** do Backstage. Os **Platform Admins** foram notificados para revisar e decidir pelo merge ou recusa.`,
     '',
     `| Campo | Valor |`,
     `| --- | --- |`,
@@ -247,7 +235,7 @@ export async function deleteInfraResourceFromGitHub(
     `### Arquivos removidos`,
     ...filesToDelete.map(f => `- \`${f}\``),
     '',
-    `> Após o merge deste PR:`,
+    `> Após aprovação e merge deste PR:`,
     `> 1. O **Argo CD** (\`prune: true\`) removerá o XR do cluster Kubernetes e o **Crossplane** desalocará o recurso.`,
     `> 2. O **Backstage** removerá a entidade do catálogo automaticamente na próxima sincronização.`,
   ]
@@ -270,10 +258,36 @@ export async function deleteInfraResourceFromGitHub(
   );
 
   return {
-    mode: 'pr',
     branch: headBranch,
     prNumber: pr.number,
     url: pr.html_url,
     deletedFiles: filesToDelete,
   };
+}
+
+/**
+ * Dispara a notificação de revisão de PR de exclusão para os Platform Admins no Backstage.
+ */
+export async function notifyInfraDeletionPr(
+  params: NotifyInfraDeletionPrParams,
+): Promise<boolean> {
+  try {
+    const res = await params.fetchFn(`${params.baseUrl}/pr-review`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'delete',
+        resourceName: params.resourceName,
+        resourceType: params.resourceType,
+        namespace: params.namespace,
+        repoSlug: params.repoSlug,
+        prUrl: params.prUrl,
+        prNumber: params.prNumber,
+        reason: params.reason,
+      }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
 }

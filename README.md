@@ -176,9 +176,7 @@ Cada aplicação criada pelos 4 templates nasce pronta para futuros deploys auto
 ### Tela Infraestrutura (`/infra`) e Exclusão GitOps
 - Implementada em `packages/app/src/modules/infra/` e acessível pelo menu lateral (**Infraestrutura**).
 - Lista todos os `kind: Resource` do catálogo **agrupados automaticamente por `spec.type`** (ex.: *Buckets S3* hoje; *Bancos PostgreSQL*, *Caches Redis*, *Filas SQS*, etc. no futuro sem alterar o frontend), com cards de resumo, busca textual, filtro por tipo, links de `Owner`/`Consumido por` e atalho para a aba **Kubernetes**.
-- **Exclusão GitOps:** o botão de lixeira abre um modal de confirmação (exigindo digitar o nome do recurso) e remove o XR + `catalog-info.yaml` em um único commit atômico via API GitHub usando o OAuth do usuário logado, em dois modos:
-  1. **Pull Request GitOps (Recomendado):** abre PR de remoção e notifica os **Platform Admins** (`group:default/platform-admins`) via `POST /api/infra-notifications/pr-review` para revisarem (merge ou recusa); ao mergear, o Argo CD faz `prune` do XR no cluster, o Crossplane apaga o bucket real e o Backstage limpa o catálogo.
-  2. **Commit direto na branch padrão:** remove direto na branch principal (útil para testes sem branch protection).
+- **Exclusão GitOps (sempre via Pull Request):** o botão de lixeira abre um modal de confirmação (exigindo digitar o nome do recurso), cria uma branch dedicada removendo o XR + `catalog-info.yaml` em um único commit atômico via API GitHub (usando o OAuth do usuário logado), abre um **Pull Request** e notifica automaticamente os **Platform Admins** (`group:default/platform-admins`) via `POST /api/infra-notifications/pr-review` para revisarem (merge ou recusa). Commits diretos na branch padrão não são permitidos; ao aprovar e mergear o PR, o Argo CD faz `prune` do XR no cluster, o Crossplane apaga o bucket real e o Backstage limpa o catálogo.
 
 ### Notificações para Platform Admins (PRs de Infraestrutura)
 - **Grupo oficial:** `catalog/platform-admins.yaml` (`group:default/platform-admins`, com `user:default/rodev-ops` como membro inicial — basta adicionar novos admins lá ou via `IDP_ADMIN_RECIPIENTS` no `.env`).
