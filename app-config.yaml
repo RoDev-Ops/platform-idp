@@ -228,6 +228,12 @@ catalog:
         frequency: { minutes: 30 }
         timeout: { minutes: 5 }
   locations:
+    # Grupo oficial de Platform Admins (recebe notificações de aprovação/recusa de PRs de infra)
+    - type: file
+      target: ../../catalog/platform-admins.yaml
+      rules:
+        - allow: [Group]
+
     # Recursos locais do IdP (XR de exemplo)
     - type: file
       target: ../../catalog/logs-app.yaml

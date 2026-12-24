@@ -80,7 +80,9 @@ Dev no Backstage (OAuth GitHub restrito à org)
 ├── scripts/
 │   ├── k8s-env.sh                          # Exporta K8S_URL e K8S_SA_TOKEN para o Backstage
 │   └── argocd-github-auth.sh               # Cria Secrets GitHub do Argo CD a partir do .env
-├── catalog/logs-app.yaml                   # Exemplo local de Resource no catálogo
+├── catalog/
+│   ├── logs-app.yaml                       # Exemplo local de Resource no catálogo
+│   └── platform-admins.yaml                # Grupo group:default/platform-admins (notificações de PRs de infra)
 └── .github/workflows/pr-guard.yml          # Workflow do validation-bot (RoDev-Ops/validator-bot@v1)
 ```
 
@@ -175,8 +177,13 @@ Cada aplicação criada pelos 4 templates nasce pronta para futuros deploys auto
 - Implementada em `packages/app/src/modules/infra/` e acessível pelo menu lateral (**Infraestrutura**).
 - Lista todos os `kind: Resource` do catálogo **agrupados automaticamente por `spec.type`** (ex.: *Buckets S3* hoje; *Bancos PostgreSQL*, *Caches Redis*, *Filas SQS*, etc. no futuro sem alterar o frontend), com cards de resumo, busca textual, filtro por tipo, links de `Owner`/`Consumido por` e atalho para a aba **Kubernetes**.
 - **Exclusão GitOps:** o botão de lixeira abre um modal de confirmação (exigindo digitar o nome do recurso) e remove o XR + `catalog-info.yaml` em um único commit atômico via API GitHub usando o OAuth do usuário logado, em dois modos:
-  1. **Pull Request GitOps (Recomendado):** abre PR de remoção; ao mergear, o Argo CD faz `prune` do XR no cluster, o Crossplane apaga o bucket real e o Backstage limpa o catálogo.
+  1. **Pull Request GitOps (Recomendado):** abre PR de remoção e notifica os **Platform Admins** (`group:default/platform-admins`) via `POST /api/infra-notifications/pr-review` para revisarem (merge ou recusa); ao mergear, o Argo CD faz `prune` do XR no cluster, o Crossplane apaga o bucket real e o Backstage limpa o catálogo.
   2. **Commit direto na branch padrão:** remove direto na branch principal (útil para testes sem branch protection).
+
+### Notificações para Platform Admins (PRs de Infraestrutura)
+- **Grupo oficial:** `catalog/platform-admins.yaml` (`group:default/platform-admins`, com `user:default/rodev-ops` como membro inicial — basta adicionar novos admins lá ou via `IDP_ADMIN_RECIPIENTS` no `.env`).
+- **Criação via templates `type: infrastructure`:** o step `notification:send` em `storage-bucket/template.yaml` (e futuros templates de infra) envia alerta `severity: high` em tempo real no sininho de **Notifications** do Backstage com link direto ao PR no GitHub pedindo merge ou recusa.
+- **Remoção via `/infra`:** o plugin backend `packages/backend/src/plugins/infraNotifications.ts` (`/api/infra-notifications/pr-review`) envia a mesma notificação em tempo real para `group:default/platform-admins` sempre que um PR de exclusão é aberto.
 
 ### Tela Kubernetes (`/kubernetes`)
 - Implementada em `packages/app/src/modules/k8s-dashboard/` e exibida na barra lateral como **Kubernetes**.

@@ -221,6 +221,28 @@ spec:
           > 2. O **Crossplane** provisionará o recurso automaticamente.
           > 3. O **Backstage** importará o `Resource` no catálogo e exibirá o status na aba **Kubernetes**.
 
+    - id: notify-admins
+      name: Notificar Platform Admins para revisar o Pull Request
+      action: notification:send
+      input:
+        recipients: entity
+        entityRefs:
+          - group:default/platform-admins
+        title: "Revisão de PR (Infra): StorageBucket ${{ parameters.namespace }}-${{ parameters.name }}"
+        info: >-
+          ${{ user.entity.metadata.annotations['github.com/user-login'] or user.entity.metadata.name or parameters.owner }}
+          solicitou a alocação do recurso de infraestrutura StorageBucket
+          "${{ parameters.namespace }}-${{ parameters.name }}" no repositório
+          ${{ parameters.repoUrl | projectSlug }} (região ${{ parameters.region }},
+          acesso público: ${{ parameters.publicAccess }}).
+          Revise o Pull Request #${{ steps['publish-pr'].output.pullRequestNumber }}
+          para fazer merge ou recusar.
+        link: ${{ steps['publish-pr'].output.remoteUrl }}
+        severity: high
+        topic: infra-pr-approval
+        scope: infra-pr-create-${{ parameters.namespace }}-${{ parameters.name }}
+        optional: true
+
   output:
     links:
       - title: Abrir Pull Request no GitHub

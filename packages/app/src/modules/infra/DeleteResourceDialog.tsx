@@ -19,7 +19,11 @@ import {
 import DeleteOutlineIcon from '@material-ui/icons/DeleteOutline';
 import OpenInNewIcon from '@material-ui/icons/OpenInNew';
 import WarningIcon from '@material-ui/icons/Warning';
-import { useApi } from '@backstage/core-plugin-api';
+import {
+  discoveryApiRef,
+  fetchApiRef,
+  useApi,
+} from '@backstage/core-plugin-api';
 import { scmAuthApiRef } from '@backstage/integration-react';
 import { catalogApiRef } from '@backstage/plugin-catalog-react';
 import {
@@ -92,6 +96,8 @@ export const DeleteResourceDialog = ({
   const classes = useStyles();
   const scmAuthApi = useApi(scmAuthApiRef);
   const catalogApi = useApi(catalogApiRef);
+  const discoveryApi = useApi(discoveryApiRef);
+  const fetchApi = useApi(fetchApiRef);
 
   const [mode, setMode] = useState<DeleteMode>('pr');
   const [reason, setReason] = useState('');
@@ -148,7 +154,27 @@ export const DeleteResourceDialog = ({
         reason,
       });
 
-      if (mode === 'direct') {
+      if (mode === 'pr' && result.url) {
+        try {
+          const baseUrl = await discoveryApi.getBaseUrl('infra-notifications');
+          await fetchApi.fetch(`${baseUrl}/pr-review`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              action: 'delete',
+              resourceName: resource.name,
+              resourceType: resource.type,
+              namespace: resource.namespace,
+              repoSlug: `${git.owner}/${git.repo}`,
+              prUrl: result.url,
+              prNumber: result.prNumber,
+              reason,
+            }),
+          });
+        } catch {
+          // A notificação para admins é best-effort e não impede o sucesso do PR
+        }
+      } else if (mode === 'direct') {
         try {
           await catalogApi.refreshEntity(resource.entityRef);
         } catch {
