@@ -11,6 +11,7 @@ import {
   buildProjectRepoOptions,
   clearVerifiedReposCache,
   fetchGitHubOrgRepos,
+  fetchGitHubOrgReposWithMeta,
   formatProjectRepoUrl,
   matchesRepoQuery,
   parseProjectRepoUrl,
@@ -234,6 +235,28 @@ describe('ProjectRepoPicker helpers & validation', () => {
         token: 'fake-token',
       });
       expect(repos.map(r => r.name)).toEqual(['go-test-api']);
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+
+  it('detects stale GitHub OAuth token missing repo scope via X-OAuth-Scopes header', async () => {
+    const originalFetch = global.fetch;
+    global.fetch = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'x-oauth-scopes': 'read:user' }),
+      json: async () => [],
+    }) as Response) as typeof fetch;
+
+    try {
+      const result = await fetchGitHubOrgReposWithMeta({
+        owner: 'Platform-Engineering-Project',
+        token: 'stale-read-user-token',
+      });
+      expect(result.missingRepoScope).toBe(true);
+      expect(result.oauthScopes).toEqual(['read:user']);
+      expect(result.items).toEqual([]);
     } finally {
       global.fetch = originalFetch;
     }

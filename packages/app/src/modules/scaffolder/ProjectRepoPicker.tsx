@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box,
+  Button,
   Chip,
   CircularProgress,
   FormControl,
   FormHelperText,
   IconButton,
-  Link,
   TextField,
   Tooltip,
   Typography,
@@ -19,6 +19,7 @@ import PublicIcon from '@material-ui/icons/Public';
 import {
   discoveryApiRef,
   fetchApiRef,
+  githubAuthApiRef,
   useApi,
 } from '@backstage/core-plugin-api';
 import { scmAuthApiRef } from '@backstage/integration-react';
@@ -36,7 +37,7 @@ import {
   ProjectRepoOption,
   buildCatalogFallbackRepos,
   buildProjectRepoOptions,
-  fetchGitHubOrgRepos,
+  fetchGitHubOrgReposWithMeta,
   formatProjectRepoUrl,
   getVerifiedRepos,
   matchesRepoQuery,
@@ -246,6 +247,7 @@ export const ProjectRepoPickerComponent = (
 
   const classes = useStyles();
   const scmAuthApi = useApi(scmAuthApiRef);
+  const githubAuthApi = useApi(githubAuthApiRef);
   const catalogApi = useApi(catalogApiRef);
   const discoveryApi = useApi(discoveryApiRef);
   const fetchApi = useApi(fetchApiRef);
@@ -277,7 +279,7 @@ export const ProjectRepoPickerComponent = (
   const [options, setOptions] = useState<ProjectRepoOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [fallbackNotice, setFallbackNotice] = useState<string | null>(null);
+  const [needsReauth, setNeedsReauth] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
   const hasOAuthTokenRef = useRef(false);
 
@@ -285,7 +287,7 @@ export const ProjectRepoPickerComponent = (
     async (signal?: AbortSignal) => {
       setLoading(true);
       setLoadError(null);
-      setFallbackNotice(null);
+      setNeedsReauth(false);
 
       try {
         const catalogPromise = catalogApi
@@ -314,12 +316,22 @@ export const ProjectRepoPickerComponent = (
             },
           });
 
-          if (secretsKey) {
-            setSecrets({ [secretsKey]: token });
-          }
-          hasOAuthTokenRef.current = Boolean(token);
+          const repoResult = await fetchGitHubOrgReposWithMeta({
+            owner,
+            token,
+            signal,
+          });
+          githubRepos = repoResult.items;
 
-          githubRepos = await fetchGitHubOrgRepos({ owner, token, signal });
+          if (repoResult.missingRepoScope) {
+            hasOAuthTokenRef.current = false;
+            setNeedsReauth(true);
+          } else {
+            if (secretsKey) {
+              setSecrets({ [secretsKey]: token });
+            }
+            hasOAuthTokenRef.current = Boolean(token);
+          }
         } catch (err) {
           if (signal?.aborted) {
             return;
@@ -382,13 +394,7 @@ export const ProjectRepoPickerComponent = (
             onlyCatalogComponents,
           });
 
-          if (built.length > 0) {
-            setFallbackNotice(
-              oauthError
-                ? `Lista carregada pela integração da plataforma (${oauthError}).`
-                : `Lista carregada via integração da org ${owner}. Se a abertura do PR falhar por permissão, autorize o OAuth App nas configurações da organização no GitHub.`,
-            );
-          } else if (oauthError) {
+          if (built.length === 0 && oauthError) {
             setLoadError(oauthError);
           }
         }
@@ -472,6 +478,16 @@ export const ProjectRepoPickerComponent = (
 
   const handleRefreshClick = (event: React.MouseEvent) => {
     event.stopPropagation();
+    setReloadNonce(n => n + 1);
+  };
+
+  const handleReauthClick = async () => {
+    try {
+      await githubAuthApi.signOut();
+    } catch {
+      // ignora erro ao limpar sessão anterior
+    }
+    hasOAuthTokenRef.current = false;
     setReloadNonce(n => n + 1);
   };
 
@@ -594,38 +610,19 @@ export const ProjectRepoPickerComponent = (
         )}
       />
       <FormHelperText>{helperText}</FormHelperText>
-      {fallbackNotice && !loadError && (
-        <Box
-          mt={1}
-          p={1.25}
-          borderRadius={4}
-          style={{
-            backgroundColor: 'rgba(245, 158, 11, 0.12)',
-            border: '1px solid rgba(245, 158, 11, 0.45)',
-          }}
-        >
-          <Typography variant="caption" style={{ color: '#fcd34d', display: 'block' }}>
-            <strong>Atenção (OAuth GitHub na org {owner}):</strong> {fallbackNotice}{' '}
-            Para evitar erro <code>404 Not Found</code> ao abrir o Pull Request em repositórios privados, autorize o OAuth App em{' '}
-            <Link
-              href={`https://github.com/organizations/${owner}/settings/oauth_application_policy`}
-              target="_blank"
-              rel="noopener noreferrer"
-              style={{ color: '#93c5fd', textDecoration: 'underline' }}
-            >
-              OAuth App access restrictions ({owner})
-            </Link>{' '}
-            ou clique em <strong>Grant</strong> em{' '}
-            <Link
-              href="https://github.com/settings/applications"
-              target="_blank"
-              rel="noopener noreferrer"
-              style={{ color: '#93c5fd', textDecoration: 'underline' }}
-            >
-              GitHub Authorized OAuth Apps
-            </Link>
-            .
-          </Typography>
+      {needsReauth && (
+        <Box mt={1} display="flex" alignItems="center" style={{ gap: 12 }}>
+          <FormHelperText error style={{ margin: 0 }}>
+            Sua sessão GitHub atual não possui permissão <code>repo</code> para abrir PRs em repositórios privados.
+          </FormHelperText>
+          <Button
+            size="small"
+            variant="outlined"
+            color="primary"
+            onClick={handleReauthClick}
+          >
+            Renovar permissão GitHub
+          </Button>
         </Box>
       )}
       {selectedOption && (

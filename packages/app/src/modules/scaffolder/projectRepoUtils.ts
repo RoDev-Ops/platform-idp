@@ -261,10 +261,17 @@ async function fetchPaginatedGitHubRepos(params: {
   token: string;
   maxPages: number;
   signal?: AbortSignal;
-}): Promise<{ ok: boolean; status: number; detail?: string; items: GitHubRepoApiItem[] }> {
+}): Promise<{
+  ok: boolean;
+  status: number;
+  detail?: string;
+  oauthScopes: string[] | null;
+  items: GitHubRepoApiItem[];
+}> {
   const collected: GitHubRepoApiItem[] = [];
   let nextUrl: string | null = params.initialUrl;
   let page = 0;
+  let oauthScopes: string[] | null = null;
 
   while (nextUrl && page < params.maxPages) {
     page += 1;
@@ -277,12 +284,23 @@ async function fetchPaginatedGitHubRepos(params: {
       signal: params.signal,
     });
 
+    if (oauthScopes === null) {
+      const rawScopes = response.headers.get('x-oauth-scopes');
+      if (rawScopes !== null) {
+        oauthScopes = rawScopes
+          .split(',')
+          .map(s => s.trim().toLowerCase())
+          .filter(Boolean);
+      }
+    }
+
     if (!response.ok) {
       const detail = await response.text().catch(() => '');
       return {
         ok: false,
         status: response.status,
         detail: detail.slice(0, 160),
+        oauthScopes,
         items: collected,
       };
     }
@@ -294,16 +312,22 @@ async function fetchPaginatedGitHubRepos(params: {
     nextUrl = parseNextLink(response.headers.get('link'));
   }
 
-  return { ok: true, status: 200, items: collected };
+  return { ok: true, status: 200, oauthScopes, items: collected };
 }
 
-export async function fetchGitHubOrgRepos(params: {
+export interface FetchGitHubOrgReposResult {
+  items: GitHubRepoApiItem[];
+  oauthScopes: string[] | null;
+  missingRepoScope: boolean;
+}
+
+export async function fetchGitHubOrgReposWithMeta(params: {
   owner: string;
   token: string;
   apiBaseUrl?: string;
   maxPages?: number;
   signal?: AbortSignal;
-}): Promise<GitHubRepoApiItem[]> {
+}): Promise<FetchGitHubOrgReposResult> {
   const apiBase = (params.apiBaseUrl ?? 'https://api.github.com').replace(
     /\/+$/,
     '',
@@ -335,6 +359,10 @@ export async function fetchGitHubOrgRepos(params: {
     );
   }
 
+  const oauthScopes = userResult.oauthScopes ?? orgResult.oauthScopes;
+  const missingRepoScope =
+    oauthScopes !== null && !oauthScopes.includes('repo');
+
   const byFullName = new Map<string, GitHubRepoApiItem>();
   for (const repo of userResult.items) {
     const repoOwner =
@@ -347,5 +375,20 @@ export async function fetchGitHubOrgRepos(params: {
     byFullName.set(repo.full_name.toLowerCase(), repo);
   }
 
-  return Array.from(byFullName.values());
+  return {
+    items: Array.from(byFullName.values()),
+    oauthScopes,
+    missingRepoScope,
+  };
+}
+
+export async function fetchGitHubOrgRepos(params: {
+  owner: string;
+  token: string;
+  apiBaseUrl?: string;
+  maxPages?: number;
+  signal?: AbortSignal;
+}): Promise<GitHubRepoApiItem[]> {
+  const result = await fetchGitHubOrgReposWithMeta(params);
+  return result.items;
 }
