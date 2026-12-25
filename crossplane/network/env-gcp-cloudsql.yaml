@@ -1,0 +1,42 @@
+# EnvironmentConfigs da Landing Zone de rede Google Cloud SQL (por região).
+# Carregados automaticamente pela Composition `relationaldatabases.gcp-cloudsql.idp.rodevops.io`
+# via `function-environment-configs` usando as labels scope/provider/region.
+#
+# Em produção (GCP real), substitua `privateNetwork` e `allocatedIpRange` pelos valores
+# da sua VPC compartilhada com Private Services Access pré-configurado — sem alterar
+# nenhuma Composition nem nenhum manifesto de serviço dos desenvolvedores.
+apiVersion: apiextensions.crossplane.io/v1beta1
+kind: EnvironmentConfig
+metadata:
+  name: idp-network-gcp-southamerica-east1
+  labels:
+    idp.rodevops.io/scope: database-network
+    idp.rodevops.io/provider: gcp-cloudsql
+    idp.rodevops.io/region: southamerica-east1
+data:
+  vpcCidr: "10.30.0.0/16"
+  privateNetwork: "projects/idp-local-project/global/networks/idp-vpc-southamerica-east1"
+  allocatedIpRange: "google-managed-services-idp-vpc"
+  allowedAppCidrs:
+    - "10.30.0.0/16"
+  k8sDatabaseTargetNamespace: "gcp-emulator"
+  k8sDatabaseTargetPodLabel: "gcp-sql-emulator"
+  k8sDatabaseTargetPort: 8090
+---
+apiVersion: apiextensions.crossplane.io/v1beta1
+kind: EnvironmentConfig
+metadata:
+  name: idp-network-gcp-us-central1
+  labels:
+    idp.rodevops.io/scope: database-network
+    idp.rodevops.io/provider: gcp-cloudsql
+    idp.rodevops.io/region: us-central1
+data:
+  vpcCidr: "10.31.0.0/16"
+  privateNetwork: "projects/idp-local-project/global/networks/idp-vpc-us-central1"
+  allocatedIpRange: "google-managed-services-idp-vpc"
+  allowedAppCidrs:
+    - "10.31.0.0/16"
+  k8sDatabaseTargetNamespace: "gcp-emulator"
+  k8sDatabaseTargetPodLabel: "gcp-sql-emulator"
+  k8sDatabaseTargetPort: 8090

@@ -124,3 +124,25 @@ spec:
                 connectionSecretName:
                   type: string
                   description: Nome do Secret Kubernetes com DATABASE_URL no namespace do serviço.
+                network:
+                  type: object
+                  description: Resumo da topologia de rede efetivamente aplicada ao banco.
+                  properties:
+                    source:
+                      type: string
+                      description: Origem da configuração de rede (override, environment-config ou provider-default).
+                    vpcId:
+                      type: string
+                      description: ID da VPC (AWS RDS).
+                    subnetGroupName:
+                      type: string
+                      description: Nome do DB Subnet Group (AWS RDS).
+                    securityGroupId:
+                      type: string
+                      description: ID do Security Group dedicado ao banco (AWS RDS).
+                    privateNetwork:
+                      type: string
+                      description: Self-link da VPC privada (GCP Cloud SQL).
+                    networkPolicyName:
+                      type: string
+                      description: Nome da Kubernetes NetworkPolicy gerada no namespace do serviço.

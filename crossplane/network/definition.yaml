@@ -1,0 +1,81 @@
+# XRD da Landing Zone de Rede da Plataforma (Crossplane v2 — Namespaced).
+# Provisiona VPC, Subnets privadas de dados (multi-AZ) e RDS DB Subnet Group por região,
+# e publica automaticamente os IDs resultantes em um EnvironmentConfig consumido pelas
+# Compositions de RelationalDatabase via `function-environment-configs`.
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: networklandingzones.idp.rodevops.io
+spec:
+  group: idp.rodevops.io
+  scope: Namespaced
+  defaultCompositionRef:
+    name: networklandingzones.aws.idp.rodevops.io
+  names:
+    kind: NetworkLandingZone
+    plural: networklandingzones
+  versions:
+    - name: v1alpha1
+      served: true
+      referenceable: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [provider, region, vpcCidr, privateSubnets]
+              properties:
+                provider:
+                  type: string
+                  enum: [aws]
+                  default: aws
+                  description: Provedor cloud da Landing Zone de rede.
+                region:
+                  type: string
+                  description: Região cloud onde a VPC e as subnets privadas de banco serão criadas.
+                vpcCidr:
+                  type: string
+                  description: "Bloco CIDR IPv4 da VPC da Landing Zone (ex.: 10.20.0.0/16)."
+                privateSubnets:
+                  type: array
+                  minItems: 2
+                  description: Subnets privadas de dados em pelo menos 2 AZs (obrigatório para AWS RDS SubnetGroup).
+                  items:
+                    type: object
+                    required: [availabilityZone, cidrBlock]
+                    properties:
+                      availabilityZone:
+                        type: string
+                      cidrBlock:
+                        type: string
+                allowedAppCidrs:
+                  type: array
+                  description: CIDRs internos das aplicações/cluster autorizados a acessar portas de banco (5432/3306).
+                  items:
+                    type: string
+                environmentConfigName:
+                  type: string
+                  description: Nome opcional do EnvironmentConfig publicado (padrão idp-network-aws-<region>).
+                k8sDatabaseTargetNamespace:
+                  type: string
+                  description: >-
+                    Namespace Kubernetes de destino em ambiente local (ex.: floci no kind) para compor a NetworkPolicy.
+                    Deixe vazio em produção cloud (EKS/GKE).
+                k8sDatabaseTargetPodLabel:
+                  type: string
+                  description: "Valor do label app do pod alvo no namespace local (ex.: floci)."
+            status:
+              type: object
+              properties:
+                vpcId:
+                  type: string
+                dbSubnetGroupName:
+                  type: string
+                subnetIds:
+                  type: array
+                  items:
+                    type: string
+                environmentConfigName:
+                  type: string

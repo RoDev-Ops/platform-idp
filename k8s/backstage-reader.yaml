@@ -29,7 +29,7 @@ rules:
     resources: [jobs, cronjobs]
     verbs: [get, list, watch]
   - apiGroups: [networking.k8s.io]
-    resources: [ingresses]
+    resources: [ingresses, networkpolicies]
     verbs: [get, list, watch]
   - apiGroups: [autoscaling]
     resources: [horizontalpodautoscalers]
@@ -37,7 +37,7 @@ rules:
   - apiGroups: [metrics.k8s.io]
     resources: [pods]
     verbs: [get, list]
-  # Recursos do IdP / Crossplane (XRs, objetos compostos e S3 via Upbound/Floci)
+  # Recursos do IdP / Crossplane (XRs, objetos compostos e S3/RDS/EC2/Cloud SQL)
   - apiGroups: [idp.rodevops.io]
     resources: ['*']
     verbs: [get, list, watch]
@@ -48,6 +48,9 @@ rules:
     resources: ['*']
     verbs: [get, list, watch]
   - apiGroups: [rds.aws.m.upbound.io]
+    resources: ['*']
+    verbs: [get, list, watch]
+  - apiGroups: [ec2.aws.m.upbound.io]
     resources: ['*']
     verbs: [get, list, watch]
   - apiGroups: [sql.gcp.m.upbound.io]

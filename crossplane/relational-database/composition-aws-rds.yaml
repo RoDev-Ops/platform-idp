@@ -1,6 +1,14 @@
-# Composition AWS RDS (Crossplane v2 — Managed Resource namespaced rds.aws.m.upbound.io/v1beta1).
-# Funciona tanto com o emulador local Floci (+ sidecar DinD) quanto com a AWS real,
-# trocando apenas o ClusterProviderConfig `default` (ou usando scripts/crossplane-cloud-auth.sh).
+# Composition AWS RDS (Crossplane v2 — Managed Resources namespaced rds.aws.m.upbound.io + ec2.aws.m.upbound.io).
+# Pipeline:
+#   1. `function-environment-configs` carrega automaticamente a Landing Zone da região (`idp-network-aws-<region>`)
+#   2. `function-go-templating` provisiona:
+#      - Security Group dedicado ao banco na VPC da Landing Zone (regra TCP restrita ao CIDR das apps, nunca 0.0.0.0/0)
+#      - RDS Instance anexada ao DB Subnet Group privado da Landing Zone e ao Security Group dedicado
+#      - Kubernetes NetworkPolicy de egress no namespace do serviço (DNS + VPC CIDR / alvo local)
+#      - Kubernetes Secret padronizada com DATABASE_URL
+#   3. `function-auto-ready` propaga prontidão dos recursos compostos ao XR.
+#
+# Funciona tanto com o emulador local Floci (+ sidecar DinD) quanto com a AWS real.
 apiVersion: apiextensions.crossplane.io/v1
 kind: Composition
 metadata:
@@ -13,6 +21,29 @@ spec:
     kind: RelationalDatabase
   mode: Pipeline
   pipeline:
+    - step: load-network-environment
+      functionRef:
+        name: function-environment-configs
+      input:
+        apiVersion: environmentconfigs.fn.crossplane.io/v1beta1
+        kind: Input
+        spec:
+          policy:
+            resolution: Optional
+          environmentConfigs:
+            - type: Selector
+              selector:
+                mode: Single
+                matchLabels:
+                  - key: idp.rodevops.io/scope
+                    type: Value
+                    value: database-network
+                  - key: idp.rodevops.io/provider
+                    type: Value
+                    value: aws-rds
+                  - key: idp.rodevops.io/region
+                    type: FromCompositeFieldPath
+                    valueFromFieldPath: spec.region
     - step: render-rds
       functionRef:
         name: function-go-templating
@@ -55,7 +86,29 @@ spec:
             {{- $public := $xr.spec.publicAccess | default false }}
             {{- $deletionProtection := $xr.spec.deletionProtection | default false }}
             {{- $network := $xr.spec.network | default dict }}
+            {{- $env := $.context | default dict | dig "apiextensions.crossplane.io/environment" dict }}
+            {{- $envVpcId := $env | dig "vpcId" "" }}
+            {{- $envVpcCidr := $env | dig "vpcCidr" "" }}
+            {{- $envSubnetGroup := $env | dig "dbSubnetGroupName" "" }}
+            {{- $envAllowedCidrs := $env | dig "allowedAppCidrs" (list) }}
+            {{- $envK8sTargetNs := $env | dig "k8sDatabaseTargetNamespace" "" }}
+            {{- $envK8sTargetPod := $env | dig "k8sDatabaseTargetPodLabel" "" }}
+            {{- $overrideSubnetGroup := $network | dig "subnetGroupName" "" }}
+            {{- $overrideSgIds := $network | dig "securityGroupIds" (list) }}
+            {{- $resolvedSubnetGroup := $overrideSubnetGroup | default $envSubnetGroup }}
+            {{- $hasCustomSgs := gt (len $overrideSgIds) 0 }}
+            {{- $manageDedicatedSg := and (not $hasCustomSgs) (ne $envVpcId "") }}
+            {{- $networkSource := "provider-default" }}
+            {{- if or (ne $overrideSubnetGroup "") $hasCustomSgs }}
+              {{- $networkSource = "override" }}
+            {{- else if or (ne $envVpcId "") (ne $envSubnetGroup "") }}
+              {{- $networkSource = "environment-config" }}
+            {{- end }}
+            {{- $sgName := printf "%s-sg" $instanceName }}
+            {{- $netPolName := printf "%s-db-egress" $instanceName }}
             {{- $connSecretName := printf "%s-db-connection" $instanceName }}
+            {{- $sgObs := $.observed.resources | default dict | dig "rds-security-group" dict }}
+            {{- $obsSgId := $sgObs | dig "resource" "status" "atProvider" "id" "" }}
             {{- $rdsObs := $.observed.resources | default dict | dig "rds-instance" dict }}
             {{- $rdsAt := $rdsObs | dig "resource" "status" "atProvider" dict }}
             {{- $rdsConn := $rdsObs | dig "connectionDetails" dict }}
@@ -64,6 +117,67 @@ spec:
             {{- $obsPassword := "" }}
             {{- if hasKey $rdsConn "password" }}
               {{- $obsPassword = $rdsConn.password | b64dec }}
+            {{- end }}
+            {{- if $manageDedicatedSg }}
+            ---
+            apiVersion: ec2.aws.m.upbound.io/v1beta1
+            kind: SecurityGroup
+            metadata:
+              name: {{ $sgName }}
+              namespace: {{ $ns }}
+              annotations:
+                {{ setResourceNameAnnotation "rds-security-group" }}
+              labels:
+                team: {{ $xr.spec.team | quote }}
+                idp.rodevops.io/provider: "aws-rds"
+                backstage.io/kubernetes-id: {{ $k8sId | quote }}
+            spec:
+              providerConfigRef:
+                kind: ClusterProviderConfig
+                name: default
+              forProvider:
+                region: {{ $xr.spec.region }}
+                name: {{ $sgName | quote }}
+                description: {{ printf "Dedicated RDS security group for %s/%s (%s)" $ns $xr.metadata.name $engine | quote }}
+                vpcId: {{ $envVpcId | quote }}
+                revokeRulesOnDelete: true
+                tags:
+                  Name: {{ $sgName | quote }}
+                  team: {{ $xr.spec.team | quote }}
+                  owner: {{ $xr.spec.owner | default "unknown" | quote }}
+                  service: {{ $ns | quote }}
+                  managed-by: crossplane
+            {{- range $idx, $cidr := $envAllowedCidrs }}
+            ---
+            apiVersion: ec2.aws.m.upbound.io/v1beta1
+            kind: SecurityGroupIngressRule
+            metadata:
+              name: {{ printf "%s-in-%d" $sgName $idx }}
+              namespace: {{ $ns }}
+              annotations:
+                {{ setResourceNameAnnotation (printf "rds-sg-ingress-%d" $idx) }}
+              labels:
+                team: {{ $xr.spec.team | quote }}
+                idp.rodevops.io/provider: "aws-rds"
+                backstage.io/kubernetes-id: {{ $k8sId | quote }}
+            spec:
+              providerConfigRef:
+                kind: ClusterProviderConfig
+                name: default
+              forProvider:
+                region: {{ $xr.spec.region }}
+                securityGroupIdRef:
+                  name: {{ $sgName }}
+                cidrIpv4: {{ $cidr | quote }}
+                ipProtocol: tcp
+                fromPort: {{ $defaultPort }}
+                toPort: {{ $defaultPort }}
+                description: {{ printf "Allow %s (%d) from app CIDR %s" $engine $defaultPort $cidr | quote }}
+                tags:
+                  team: {{ $xr.spec.team | quote }}
+                  service: {{ $ns | quote }}
+                  managed-by: crossplane
+            {{- end }}
             {{- end }}
             ---
             apiVersion: rds.aws.m.upbound.io/v1beta1
@@ -104,20 +218,89 @@ spec:
                 deletionProtection: {{ $deletionProtection }}
                 skipFinalSnapshot: {{ not $deletionProtection }}
                 applyImmediately: true
-                {{- if $network.subnetGroupName }}
-                dbSubnetGroupName: {{ $network.subnetGroupName | quote }}
+                {{- if $resolvedSubnetGroup }}
+                dbSubnetGroupName: {{ $resolvedSubnetGroup | quote }}
                 {{- end }}
-                {{- if $network.securityGroupIds }}
+                {{- if $hasCustomSgs }}
                 vpcSecurityGroupIds:
-                  {{- range $sg := $network.securityGroupIds }}
+                  {{- range $sg := $overrideSgIds }}
                   - {{ $sg | quote }}
                   {{- end }}
+                {{- else if $manageDedicatedSg }}
+                vpcSecurityGroupIdRefs:
+                  - name: {{ $sgName }}
                 {{- end }}
                 tags:
                   team: {{ $xr.spec.team | quote }}
                   owner: {{ $xr.spec.owner | default "unknown" | quote }}
                   service: {{ $ns | quote }}
                   managed-by: crossplane
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              name: {{ $netPolName }}
+              namespace: {{ $ns }}
+              annotations:
+                {{ setResourceNameAnnotation "db-network-policy" }}
+              labels:
+                team: {{ $xr.spec.team | quote }}
+                backstage.io/kubernetes-id: {{ $k8sId | quote }}
+            spec:
+              providerConfigRef:
+                kind: ClusterProviderConfig
+                name: default
+              forProvider:
+                manifest:
+                  apiVersion: networking.k8s.io/v1
+                  kind: NetworkPolicy
+                  metadata:
+                    name: {{ $netPolName }}
+                    namespace: {{ $ns }}
+                    labels:
+                      team: {{ $xr.spec.team | quote }}
+                      idp.rodevops.io/provider: "aws-rds"
+                      idp.rodevops.io/database: {{ $xr.metadata.name | quote }}
+                      backstage.io/kubernetes-id: {{ $k8sId | quote }}
+                  spec:
+                    podSelector:
+                      matchLabels:
+                        idp.rodevops.io/db-client: {{ $xr.metadata.name | quote }}
+                    policyTypes:
+                      - Egress
+                    egress:
+                      - to:
+                          - namespaceSelector:
+                              matchLabels:
+                                kubernetes.io/metadata.name: kube-system
+                        ports:
+                          - protocol: UDP
+                            port: 53
+                          - protocol: TCP
+                            port: 53
+                      - to:
+                          - ipBlock:
+                              cidr: {{ $envVpcCidr | default "10.0.0.0/8" | quote }}
+                        ports:
+                          - protocol: TCP
+                            port: {{ $defaultPort }}
+                      {{- if $envK8sTargetNs }}
+                      - to:
+                          - namespaceSelector:
+                              matchLabels:
+                                kubernetes.io/metadata.name: {{ $envK8sTargetNs | quote }}
+                            {{- if $envK8sTargetPod }}
+                            podSelector:
+                              matchLabels:
+                                app: {{ $envK8sTargetPod | quote }}
+                            {{- end }}
+                        ports:
+                          - protocol: TCP
+                            port: {{ $defaultPort }}
+                          - protocol: TCP
+                            port: 7000
+                            endPort: 7999
+                      {{- end }}
             {{- if and $obsAddress $obsPassword }}
             ---
             apiVersion: kubernetes.m.crossplane.io/v1alpha1
@@ -165,6 +348,20 @@ spec:
               {{- end }}
               port: {{ $obsPort }}
               connectionSecretName: {{ $connSecretName }}
+              network:
+                source: {{ $networkSource | quote }}
+                {{- if $envVpcId }}
+                vpcId: {{ $envVpcId | quote }}
+                {{- end }}
+                {{- if $resolvedSubnetGroup }}
+                subnetGroupName: {{ $resolvedSubnetGroup | quote }}
+                {{- end }}
+                {{- if $obsSgId }}
+                securityGroupId: {{ $obsSgId | quote }}
+                {{- else if $hasCustomSgs }}
+                securityGroupId: {{ index $overrideSgIds 0 | quote }}
+                {{- end }}
+                networkPolicyName: {{ $netPolName | quote }}
     - step: auto-ready
       functionRef:
         name: function-auto-ready

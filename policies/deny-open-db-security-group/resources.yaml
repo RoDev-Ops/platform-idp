@@ -1,0 +1,49 @@
+apiVersion: ec2.aws.m.upbound.io/v1beta1
+kind: SecurityGroupIngressRule
+metadata:
+  name: private-postgres-sg-rule
+  namespace: orders-api
+spec:
+  forProvider:
+    region: sa-east-1
+    cidrIpv4: 10.20.0.0/16
+    ipProtocol: tcp
+    fromPort: 5432
+    toPort: 5432
+---
+apiVersion: ec2.aws.m.upbound.io/v1beta1
+kind: SecurityGroupIngressRule
+metadata:
+  name: open-postgres-ipv4
+  namespace: orders-api
+spec:
+  forProvider:
+    region: sa-east-1
+    cidrIpv4: 0.0.0.0/0
+    ipProtocol: tcp
+    fromPort: 5432
+    toPort: 5432
+---
+apiVersion: ec2.aws.m.upbound.io/v1beta1
+kind: SecurityGroupIngressRule
+metadata:
+  name: open-mysql-ipv6
+  namespace: orders-api
+spec:
+  forProvider:
+    region: sa-east-1
+    cidrIpv6: ::/0
+    ipProtocol: tcp
+    fromPort: 3306
+    toPort: 3306
+---
+apiVersion: ec2.aws.m.upbound.io/v1beta1
+kind: SecurityGroupIngressRule
+metadata:
+  name: open-all-traffic
+  namespace: orders-api
+spec:
+  forProvider:
+    region: sa-east-1
+    cidrIpv4: 0.0.0.0/0
+    ipProtocol: "-1"

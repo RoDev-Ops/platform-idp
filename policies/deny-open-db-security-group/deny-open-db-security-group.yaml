@@ -1,0 +1,36 @@
+# Guardrail de rede em camada de defesa em profundidade (Kyverno 1.20 — CEL):
+# Impede que qualquer regra de Security Group AWS exponha portas de banco de dados
+# (PostgreSQL 5432, MySQL 3306) ou todas as portas (ipProtocol=-1) para a internet (0.0.0.0/0 ou ::/0).
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: deny-open-db-security-group
+spec:
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [ec2.aws.m.upbound.io]
+        apiVersions: ['*']
+        operations: [CREATE, UPDATE]
+        resources: [securitygroupingressrules]
+  validations:
+    - expression: >-
+        !(
+          (
+            (has(object.spec.forProvider.cidrIpv4) && object.spec.forProvider.cidrIpv4 == '0.0.0.0/0') ||
+            (has(object.spec.forProvider.cidrIpv6) && object.spec.forProvider.cidrIpv6 == '::/0')
+          ) && (
+            (has(object.spec.forProvider.ipProtocol) && object.spec.forProvider.ipProtocol == '-1') ||
+            (
+              has(object.spec.forProvider.fromPort) && has(object.spec.forProvider.toPort) &&
+              (
+                (object.spec.forProvider.fromPort <= 5432 && object.spec.forProvider.toPort >= 5432) ||
+                (object.spec.forProvider.fromPort <= 3306 && object.spec.forProvider.toPort >= 3306)
+              )
+            )
+          )
+        )
+      message: "Regra de Security Group insegura: portas de banco de dados (5432/3306) ou protocolo irrestrito (-1) não podem ser abertas para 0.0.0.0/0 ou ::/0. Restrinja ao CIDR privado da VPC/cluster."

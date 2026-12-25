@@ -1,0 +1,29 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: deny-open-db-security-group
+policies:
+  - deny-open-db-security-group.yaml
+resources:
+  - resources.yaml
+results:
+  - policy: deny-open-db-security-group
+    isValidatingPolicy: true
+    kind: SecurityGroupIngressRule
+    resources: [private-postgres-sg-rule]
+    result: pass
+  - policy: deny-open-db-security-group
+    isValidatingPolicy: true
+    kind: SecurityGroupIngressRule
+    resources: [open-postgres-ipv4]
+    result: fail
+  - policy: deny-open-db-security-group
+    isValidatingPolicy: true
+    kind: SecurityGroupIngressRule
+    resources: [open-mysql-ipv6]
+    result: fail
+  - policy: deny-open-db-security-group
+    isValidatingPolicy: true
+    kind: SecurityGroupIngressRule
+    resources: [open-all-traffic]
+    result: fail

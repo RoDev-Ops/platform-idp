@@ -60,19 +60,27 @@ Dev no Backstage (OAuth GitHub restrito à org)
 │   │   ├── composition.yaml                # Composition mock em ConfigMap (referência/logs-app)
 │   │   └── xr-example.yaml                 # Exemplo de XR
 │   ├── relational-database/
-│   │   ├── definition.yaml                 # XRD v2 Namespaced RelationalDatabase (aws-rds / gcp-cloudsql)
-│   │   ├── composition-aws-rds.yaml        # Composition AWS RDS (provider-aws-rds v2 / Floci DinD / AWS)
-│   │   ├── composition-gcp-cloudsql.yaml   # Composition Google Cloud SQL (provider-gcp-sql v3 / gcp-sql-emulator / GCP)
+│   │   ├── definition.yaml                 # XRD v2 Namespaced RelationalDatabase (aws-rds / gcp-cloudsql + status.network)
+│   │   ├── composition-aws-rds.yaml        # Composition AWS RDS (EnvironmentConfig + SG dedicado + NetworkPolicy + Secret)
+│   │   ├── composition-gcp-cloudsql.yaml   # Composition Google Cloud SQL (EnvironmentConfig + privateNetwork + NetworkPolicy + Secret)
 │   │   └── examples/                       # XRs de exemplo (xr-aws-rds.yaml, xr-gcp-cloudsql.yaml)
+│   ├── network/
+│   │   ├── definition.yaml                 # XRD v2 NetworkLandingZone (VPC + Subnets privadas + DB Subnet Group)
+│   │   ├── composition-aws-network.yaml    # Composition AWS Landing Zone (publica EnvironmentConfig automaticamente)
+│   │   ├── landing-zones-aws.yaml          # Landing Zones AWS (sa-east-1, us-east-1, us-west-2 — CIDRs não sobrepostos)
+│   │   └── env-gcp-cloudsql.yaml           # EnvironmentConfigs GCP Cloud SQL (southamerica-east1, us-central1)
 │   ├── cloud/
+│   │   ├── mrap-idp.yaml                   # ManagedResourceActivationPolicy curada (ativa apenas os CRDs usados no IdP)
+│   │   ├── function-environment-configs.yaml # Function Crossplane para injeção automática de EnvironmentConfigs
+│   │   ├── provider-aws-ec2.yaml           # Provider Upjet AWS EC2 v2.11.0 (VPC, Subnets, Security Groups)
 │   │   ├── provider-aws-rds.yaml           # Provider Upjet AWS RDS v2.11.0
 │   │   ├── provider-gcp-sql.yaml           # Provider Upjet GCP SQL v3.2.0 + DeploymentRuntimeConfig local
 │   │   └── provider-config-gcp-emulator.yaml # ClusterProviderConfig/gcp-default para emulador local
 │   └── floci/
 │       ├── provider-aws-s3.yaml            # Provider Upjet AWS S3 v2.11.0
-│       └── provider-config-floci.yaml      # Secret + ClusterProviderConfig apontando S3/RDS para Floci
-├── policies/                               # Guardrails Kyverno 1.20 (9 ValidatingPolicy CEL)
-│   ├── kustomization.yaml                  # Aplica RBAC + todas as 9 policies (kubectl apply -k)
+│       └── provider-config-floci.yaml      # Secret + ClusterProviderConfig apontando S3/RDS/EC2 para Floci
+├── policies/                               # Guardrails Kyverno 1.20 (10 ValidatingPolicy CEL)
+│   ├── kustomization.yaml                  # Aplica RBAC + todas as 10 policies (kubectl apply -k)
 │   ├── rbac-kyverno-idp.yaml               # ClusterRole agregada para PolicyReports dos CRDs
 │   ├── deny-public-bucket-without-approval/
 │   ├── require-prod-compliance/
@@ -82,7 +90,8 @@ Dev no Backstage (OAuth GitHub restrito à org)
 │   ├── deny-public-database-without-approval/
 │   ├── require-prod-database-compliance/
 │   ├── validate-database-provider-region/
-│   └── deny-direct-cloud-databases/
+│   ├── deny-direct-cloud-databases/
+│   └── deny-open-db-security-group/
 ├── k8s/
 │   ├── backstage-reader.yaml               # ServiceAccount/RBAC somente-leitura para o Backstage
 │   ├── argocd/
@@ -300,11 +309,12 @@ Todas as policies usam **`ValidatingPolicy` (`policies.kyverno.io/v1`) com CEL**
 | `require-prod-database-compliance` | `RelationalDatabase` (`*-prod`) | Em produção, exige `highAvailability=true`, `deletionProtection=true`, `backupRetentionDays >= 7`, `storageGb >= 50` e região Brasil (`sa-east-1` ou `southamerica-east1`). |
 | `validate-database-provider-region` | `RelationalDatabase` | Garante consistência entre `spec.provider`, `spec.region` e `spec.crossplane.compositionSelector.matchLabels.provider`. |
 | `deny-direct-cloud-databases` | `Instance` (RDS) / `DatabaseInstance` (Cloud SQL) | Bloqueia criação direta de instâncias RDS ou Cloud SQL sem `ownerReferences` de um `RelationalDatabase`. |
+| `deny-open-db-security-group` | `SecurityGroupIngressRule` (`ec2.aws.m.upbound.io`) | Bloqueia abertura de portas de banco (`5432`/`3306`) ou protocolo irrestrito (`-1`) para `0.0.0.0/0` ou `::/0`. |
 
 ### Aplicar, inspecionar relatórios e testar policies
 
 ```bash
-# Aplicar RBAC agregado (para PolicyReports) + todas as 9 policies
+# Aplicar RBAC agregado (para PolicyReports) + todas as 10 policies
 kubectl apply -k policies/
 
 # Verificar status READY e relatórios de conformidade no cluster
@@ -314,6 +324,23 @@ kubectl get policyreports -A
 # Rodar os testes declarativos (usado também no CI pelo validation-bot)
 kyverno test policies/
 ```
+
+---
+
+## Rede e Isolamento de Bancos de Dados (Landing Zone + EnvironmentConfig)
+
+Para evitar que desenvolvedores precisem conhecer IDs de VPC, subnets ou Security Groups (e impedir que bancos caiam na *Default VPC*), a plataforma separa **fundação de rede** (gerenciada pelo time de Plataforma) de **solicitação de banco** (self-service pelo dev):
+
+1. **ManagedResourceActivationPolicy curada (`crossplane/cloud/mrap-idp.yaml`):** ativa apenas os CRDs efetivamente usados pelas Compositions (S3, RDS, EC2 VPC/Subnet/SG, Cloud SQL e Kubernetes), evitando centenas de CRDs EC2 desnecessários no `kube-apiserver`.
+2. **Landing Zone AWS (`crossplane/network/landing-zones-aws.yaml`):**
+   - O XRD `NetworkLandingZone` provisiona, em cada região homologada (`sa-east-1`: `10.20.0.0/16`, `us-east-1`: `10.21.0.0/16`, `us-west-2`: `10.22.0.0/16`), uma **VPC dedicada**, **2 subnets privadas multi-AZ** (`mapPublicIpOnLaunch: false`), um **RDS DB Subnet Group** (`idp-db-<region>`) e publica automaticamente um **`EnvironmentConfig`** (`idp-network-aws-<region>`).
+   - Em produção AWS com VPC já existente (ex.: Terraform), basta aplicar apenas o `EnvironmentConfig` com `vpcId`, `dbSubnetGroupName` e `allowedAppCidrs` — sem alterar nenhuma Composition nem manifesto de serviço.
+3. **Landing Zone GCP (`crossplane/network/env-gcp-cloudsql.yaml`):** fornece os `EnvironmentConfig`s (`idp-network-gcp-southamerica-east1`, `idp-network-gcp-us-central1`) com `privateNetwork` (VPC com Private Services Access) e `allocatedIpRange`.
+4. **Injeção automática nas Compositions (`function-environment-configs`):**
+   - **AWS RDS:** anexa o `Instance` ao `dbSubnetGroupName` privado da Landing Zone e cria um **EC2 `SecurityGroup` dedicado** (`<ns>-<nome>-sg`) + **`SecurityGroupIngressRule`** liberando exclusivamente TCP `5432`/`3306` a partir de `allowedAppCidrs` (nunca `0.0.0.0/0`, reforçado pela policy `deny-open-db-security-group`).
+   - **Google Cloud SQL:** injeta `privateNetwork`, `allocatedIpRange`, `ipv4Enabled: false` e `sslMode: ENCRYPTED_ONLY` no `DatabaseInstance`.
+   - **Kubernetes `NetworkPolicy`:** ambas as Compositions geram `<ns>-<nome>-db-egress` no namespace do serviço (seletor opt-in `idp.rodevops.io/db-client: <nome>`), restringindo egress a DNS (`kube-system:53`) + CIDR privado da VPC na porta do banco (+ destino local Floci/emulador apenas quando definido no `EnvironmentConfig`).
+   - **Observabilidade no status:** `RelationalDatabase.status.network` expõe `source`, `vpcId`, `subnetGroupName`, `securityGroupId` / `privateNetwork` e `networkPolicyName`.
 
 ---
 

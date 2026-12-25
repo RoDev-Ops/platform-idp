@@ -1,0 +1,66 @@
+# Landing Zones de Rede AWS para as 3 regiões homologadas pela plataforma (sa-east-1, us-east-1, us-west-2).
+# Cada região recebe um CIDR não sobreposto (10.20.0.0/16, 10.21.0.0/16, 10.22.0.0/16) — prática recomendada
+# para futura interconexão via Transit Gateway / VPC Peering — e publica seu EnvironmentConfig automaticamente.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: idp-network
+  labels:
+    idp.rodevops.io/managed-by: platform
+---
+apiVersion: idp.rodevops.io/v1alpha1
+kind: NetworkLandingZone
+metadata:
+  name: aws-sa-east-1
+  namespace: idp-network
+spec:
+  provider: aws
+  region: sa-east-1
+  vpcCidr: "10.20.0.0/16"
+  privateSubnets:
+    - availabilityZone: sa-east-1a
+      cidrBlock: "10.20.10.0/24"
+    - availabilityZone: sa-east-1b
+      cidrBlock: "10.20.11.0/24"
+  allowedAppCidrs:
+    - "10.20.0.0/16"
+  k8sDatabaseTargetNamespace: floci
+  k8sDatabaseTargetPodLabel: floci
+---
+apiVersion: idp.rodevops.io/v1alpha1
+kind: NetworkLandingZone
+metadata:
+  name: aws-us-east-1
+  namespace: idp-network
+spec:
+  provider: aws
+  region: us-east-1
+  vpcCidr: "10.21.0.0/16"
+  privateSubnets:
+    - availabilityZone: us-east-1a
+      cidrBlock: "10.21.10.0/24"
+    - availabilityZone: us-east-1b
+      cidrBlock: "10.21.11.0/24"
+  allowedAppCidrs:
+    - "10.21.0.0/16"
+  k8sDatabaseTargetNamespace: floci
+  k8sDatabaseTargetPodLabel: floci
+---
+apiVersion: idp.rodevops.io/v1alpha1
+kind: NetworkLandingZone
+metadata:
+  name: aws-us-west-2
+  namespace: idp-network
+spec:
+  provider: aws
+  region: us-west-2
+  vpcCidr: "10.22.0.0/16"
+  privateSubnets:
+    - availabilityZone: us-west-2a
+      cidrBlock: "10.22.10.0/24"
+    - availabilityZone: us-west-2b
+      cidrBlock: "10.22.11.0/24"
+  allowedAppCidrs:
+    - "10.22.0.0/16"
+  k8sDatabaseTargetNamespace: floci
+  k8sDatabaseTargetPodLabel: floci

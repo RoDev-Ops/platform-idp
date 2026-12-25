@@ -1,0 +1,8 @@
+# Composition Function oficial do Crossplane para carregar recursos EnvironmentConfig
+# (Landing Zones de rede por provedor/região) no contexto da pipeline antes do function-go-templating.
+apiVersion: pkg.crossplane.io/v1
+kind: Function
+metadata:
+  name: function-environment-configs
+spec:
+  package: xpkg.crossplane.io/crossplane-contrib/function-environment-configs:v0.9.4

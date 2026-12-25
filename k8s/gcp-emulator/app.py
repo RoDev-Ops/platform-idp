@@ -721,12 +721,15 @@ UI_HTML = """<!DOCTYPE html>
           const labels = Object.entries(s.userLabels || {}).map(([k,v]) => `<span class="badge">${esc(k)}=${esc(v)}</span>`).join('');
           const ha = s.availabilityType === 'REGIONAL' ? '<span class="badge badge-ok">REGIONAL (HA)</span>' : '<span class="badge">ZONAL</span>';
           const pub = s.ipConfiguration && s.ipConfiguration.ipv4Enabled ? '<span class="badge badge-warn">IP Público</span>' : '<span class="badge badge-ok">Privado</span>';
+          const vpc = s.ipConfiguration && s.ipConfiguration.privateNetwork
+            ? `<br/><span class="subtitle">VPC: <code>${esc(s.ipConfiguration.privateNetwork.split('/').pop())}</code></span>`
+            : '';
           const bkp = s.backupConfiguration && s.backupConfiguration.enabled ? '<span class="badge badge-ok">Backup ON</span>' : '<span class="badge">Backup OFF</span>';
           return `<tr>
             <td><strong>${esc(inst.name)}</strong><br/><code>${esc(inst.connectionName)}</code><br/>${labels}</td>
             <td><span class="badge badge-ok">${esc(inst.state)}</span><br/>${esc(inst.databaseVersion)}</td>
             <td>${esc(inst.region)}<br/><code>${esc(s.tier || '')}</code> · ${esc(s.dataDiskSizeGb || '')} GB</td>
-            <td>${ha}${pub}${bkp}<br/><span class="subtitle">${ip}</span></td>
+            <td>${ha}${pub}${bkp}<br/><span class="subtitle">${ip}</span>${vpc}</td>
             <td>${dbs}</td>
             <td>${users}</td>
           </tr>`;

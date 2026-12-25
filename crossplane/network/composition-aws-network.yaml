@@ -1,0 +1,186 @@
+# Composition AWS NetworkLandingZone (Crossplane v2 — Managed Resources namespaced EC2 + RDS + Kubernetes).
+# Provisiona uma VPC dedicada da plataforma + Subnets privadas de banco em 2+ AZs + RDS DB Subnet Group
+# e sincroniza automaticamente um EnvironmentConfig (`idp-network-aws-<region>`) com `vpcId`,
+# `dbSubnetGroupName` e `allowedAppCidrs`.
+#
+# Funciona tanto no emulador local Floci quanto na AWS real.
+# Se a empresa já possuir uma VPC gerenciada via Terraform em produção, basta aplicar o
+# EnvironmentConfig manualmente (sem precisar criar o NetworkLandingZone).
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: networklandingzones.aws.idp.rodevops.io
+  labels:
+    provider: aws
+spec:
+  compositeTypeRef:
+    apiVersion: idp.rodevops.io/v1alpha1
+    kind: NetworkLandingZone
+  mode: Pipeline
+  pipeline:
+    - step: render-aws-landing-zone
+      functionRef:
+        name: function-go-templating
+      input:
+        apiVersion: gotemplating.fn.crossplane.io/v1beta1
+        kind: GoTemplate
+        source: Inline
+        inline:
+          template: |
+            {{- $xr := .observed.composite.resource }}
+            {{- $ns := $xr.metadata.namespace }}
+            {{- $name := $xr.metadata.name }}
+            {{- $region := $xr.spec.region }}
+            {{- $vpcCidr := $xr.spec.vpcCidr }}
+            {{- $vpcName := printf "%s-vpc" $name }}
+            {{- $subnetGroupName := printf "idp-db-%s" $region }}
+            {{- $envCfgName := $xr.spec.environmentConfigName | default (printf "idp-network-aws-%s" $region) }}
+            {{- $allowedCidrs := $xr.spec.allowedAppCidrs | default (list $vpcCidr) }}
+            {{- $vpcObs := $.observed.resources | default dict | dig "landing-vpc" dict }}
+            {{- $obsVpcId := $vpcObs | dig "resource" "status" "atProvider" "id" "" }}
+            {{- $obsSubnetIds := list }}
+            {{- range $idx, $sub := $xr.spec.privateSubnets }}
+              {{- $subResName := printf "private-subnet-%d" $idx }}
+              {{- $subObs := $.observed.resources | default dict | dig $subResName dict }}
+              {{- $subId := $subObs | dig "resource" "status" "atProvider" "id" "" }}
+              {{- if $subId }}
+                {{- $obsSubnetIds = append $obsSubnetIds $subId }}
+              {{- end }}
+            {{- end }}
+            ---
+            apiVersion: ec2.aws.m.upbound.io/v1beta1
+            kind: VPC
+            metadata:
+              name: {{ $vpcName }}
+              namespace: {{ $ns }}
+              annotations:
+                {{ setResourceNameAnnotation "landing-vpc" }}
+              labels:
+                idp.rodevops.io/landing-zone: "true"
+                idp.rodevops.io/region: {{ $region | quote }}
+            spec:
+              providerConfigRef:
+                kind: ClusterProviderConfig
+                name: default
+              forProvider:
+                region: {{ $region }}
+                cidrBlock: {{ $vpcCidr | quote }}
+                enableDnsSupport: true
+                enableDnsHostnames: true
+                tags:
+                  Name: {{ printf "idp-landing-zone-%s" $region | quote }}
+                  idp.rodevops.io/landing-zone: "true"
+                  managed-by: crossplane
+            {{- range $idx, $sub := $xr.spec.privateSubnets }}
+            ---
+            apiVersion: ec2.aws.m.upbound.io/v1beta1
+            kind: Subnet
+            metadata:
+              name: {{ printf "%s-data-%d" $name $idx }}
+              namespace: {{ $ns }}
+              annotations:
+                {{ setResourceNameAnnotation (printf "private-subnet-%d" $idx) }}
+              labels:
+                idp.rodevops.io/landing-zone: "true"
+                idp.rodevops.io/region: {{ $region | quote }}
+                idp.rodevops.io/tier: private-data
+            spec:
+              providerConfigRef:
+                kind: ClusterProviderConfig
+                name: default
+              forProvider:
+                region: {{ $region }}
+                vpcIdRef:
+                  name: {{ $vpcName }}
+                availabilityZone: {{ $sub.availabilityZone | quote }}
+                cidrBlock: {{ $sub.cidrBlock | quote }}
+                mapPublicIpOnLaunch: false
+                tags:
+                  Name: {{ printf "idp-private-data-%s" $sub.availabilityZone | quote }}
+                  tier: private-data
+                  idp.rodevops.io/landing-zone: "true"
+                  managed-by: crossplane
+            {{- end }}
+            ---
+            apiVersion: rds.aws.m.upbound.io/v1beta1
+            kind: SubnetGroup
+            metadata:
+              name: {{ printf "%s-db-subnet-group" $name }}
+              namespace: {{ $ns }}
+              annotations:
+                {{ setResourceNameAnnotation "rds-subnet-group" }}
+                crossplane.io/external-name: {{ $subnetGroupName }}
+              labels:
+                idp.rodevops.io/landing-zone: "true"
+                idp.rodevops.io/region: {{ $region | quote }}
+            spec:
+              providerConfigRef:
+                kind: ClusterProviderConfig
+                name: default
+              forProvider:
+                region: {{ $region }}
+                description: {{ printf "IdP private database subnets (%s)" $region | quote }}
+                subnetIdRefs:
+                  {{- range $idx, $sub := $xr.spec.privateSubnets }}
+                  - name: {{ printf "%s-data-%d" $name $idx }}
+                  {{- end }}
+                tags:
+                  Name: {{ $subnetGroupName | quote }}
+                  idp.rodevops.io/landing-zone: "true"
+                  managed-by: crossplane
+            {{- if $obsVpcId }}
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              name: {{ printf "%s-env-config" $name }}
+              namespace: {{ $ns }}
+              annotations:
+                {{ setResourceNameAnnotation "network-environment-config" }}
+            spec:
+              providerConfigRef:
+                kind: ClusterProviderConfig
+                name: default
+              forProvider:
+                manifest:
+                  apiVersion: apiextensions.crossplane.io/v1beta1
+                  kind: EnvironmentConfig
+                  metadata:
+                    name: {{ $envCfgName }}
+                    labels:
+                      idp.rodevops.io/scope: database-network
+                      idp.rodevops.io/provider: aws-rds
+                      idp.rodevops.io/region: {{ $region | quote }}
+                  data:
+                    vpcId: {{ $obsVpcId | quote }}
+                    vpcCidr: {{ $vpcCidr | quote }}
+                    dbSubnetGroupName: {{ $subnetGroupName | quote }}
+                    allowedAppCidrs:
+                      {{- range $cidr := $allowedCidrs }}
+                      - {{ $cidr | quote }}
+                      {{- end }}
+                    {{- if $xr.spec.k8sDatabaseTargetNamespace }}
+                    k8sDatabaseTargetNamespace: {{ $xr.spec.k8sDatabaseTargetNamespace | quote }}
+                    {{- end }}
+                    {{- if $xr.spec.k8sDatabaseTargetPodLabel }}
+                    k8sDatabaseTargetPodLabel: {{ $xr.spec.k8sDatabaseTargetPodLabel | quote }}
+                    {{- end }}
+            {{- end }}
+            ---
+            apiVersion: {{ $xr.apiVersion }}
+            kind: {{ $xr.kind }}
+            status:
+              {{- if $obsVpcId }}
+              vpcId: {{ $obsVpcId | quote }}
+              {{- end }}
+              dbSubnetGroupName: {{ $subnetGroupName | quote }}
+              {{- if gt (len $obsSubnetIds) 0 }}
+              subnetIds:
+                {{- range $id := $obsSubnetIds }}
+                - {{ $id | quote }}
+                {{- end }}
+              {{- end }}
+              environmentConfigName: {{ $envCfgName | quote }}
+    - step: auto-ready
+      functionRef:
+        name: function-auto-ready

@@ -1,0 +1,32 @@
+# ManagedResourceActivationPolicy (Crossplane v2) curada para o IdP.
+# Substitui o wildcard `*` padrão e ativa apenas os Managed Resources (CRDs)
+# realmente utilizados pelas Compositions da plataforma (S3, RDS, EC2 Rede, Cloud SQL e Kubernetes).
+# Isso evita a explosão de centenas de CRDs EC2 no kube-apiserver (reduz drasticamente CPU/RAM).
+apiVersion: apiextensions.crossplane.io/v1alpha1
+kind: ManagedResourceActivationPolicy
+metadata:
+  name: default
+spec:
+  activate:
+    # AWS S3 (StorageBucket)
+    - buckets.s3.aws.m.upbound.io
+    - bucketserversideencryptionconfigurations.s3.aws.m.upbound.io
+    - bucketpublicaccessblocks.s3.aws.m.upbound.io
+    - bucketversionings.s3.aws.m.upbound.io
+    - bucketpolicies.s3.aws.m.upbound.io
+    # AWS RDS (RelationalDatabase + Landing Zone SubnetGroup)
+    - instances.rds.aws.m.upbound.io
+    - subnetgroups.rds.aws.m.upbound.io
+    # AWS EC2 Rede (NetworkLandingZone + Security Group dedicado por banco)
+    - vpcs.ec2.aws.m.upbound.io
+    - subnets.ec2.aws.m.upbound.io
+    - securitygroups.ec2.aws.m.upbound.io
+    - securitygroupingressrules.ec2.aws.m.upbound.io
+    - securitygrouprules.ec2.aws.m.upbound.io
+    # Google Cloud SQL (RelationalDatabase)
+    - databaseinstances.sql.gcp.m.upbound.io
+    - databases.sql.gcp.m.upbound.io
+    - users.sql.gcp.m.upbound.io
+    # Kubernetes (Secrets de conexão, NetworkPolicies e EnvironmentConfigs)
+    - objects.kubernetes.m.crossplane.io
+    - objects.kubernetes.crossplane.io

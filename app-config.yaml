@@ -277,12 +277,18 @@ kubernetes:
     - group: idp.rodevops.io
       apiVersion: v1alpha1
       plural: relationaldatabases
+    - group: idp.rodevops.io
+      apiVersion: v1alpha1
+      plural: networklandingzones
     - group: s3.aws.m.upbound.io
       apiVersion: v1beta1
       plural: buckets
     - group: rds.aws.m.upbound.io
       apiVersion: v1beta1
       plural: instances
+    - group: ec2.aws.m.upbound.io
+      apiVersion: v1beta1
+      plural: securitygroups
     - group: sql.gcp.m.upbound.io
       apiVersion: v1beta1
       plural: databaseinstances

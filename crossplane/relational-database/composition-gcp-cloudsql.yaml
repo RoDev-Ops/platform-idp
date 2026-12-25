@@ -1,7 +1,14 @@
 # Composition Google Cloud SQL (Crossplane v2 — Managed Resources namespaced sql.gcp.m.upbound.io/v1beta1).
-# Funciona tanto com o emulador local gcp-sql-emulator (k8s/gcp-emulator/) quanto com o GCP real,
-# removendo apenas o runtimeConfigRef de provider-gcp-sql.yaml e configurando credenciais reais
-# em ClusterProviderConfig/gcp-default via scripts/crossplane-cloud-auth.sh.
+# Pipeline:
+#   1. `function-environment-configs` carrega automaticamente a Landing Zone GCP da região (`idp-network-gcp-<region>`)
+#   2. `function-go-templating` provisiona:
+#      - Cloud SQL DatabaseInstance anexado à VPC privada (`privateNetwork` + `allocatedIpRange`) com `sslMode: ENCRYPTED_ONLY`
+#      - Database lógico inicial + User `appuser` com senha determinística
+#      - Kubernetes NetworkPolicy de egress no namespace do serviço (DNS + VPC CIDR / alvo local)
+#      - Kubernetes Secret padronizada com DATABASE_URL e CLOUD_SQL_CONNECTION_NAME
+#   3. `function-auto-ready` propaga prontidão dos recursos compostos ao XR.
+#
+# Funciona tanto com o emulador local gcp-sql-emulator (k8s/gcp-emulator/) quanto com o GCP real.
 apiVersion: apiextensions.crossplane.io/v1
 kind: Composition
 metadata:
@@ -14,6 +21,29 @@ spec:
     kind: RelationalDatabase
   mode: Pipeline
   pipeline:
+    - step: load-network-environment
+      functionRef:
+        name: function-environment-configs
+      input:
+        apiVersion: environmentconfigs.fn.crossplane.io/v1beta1
+        kind: Input
+        spec:
+          policy:
+            resolution: Optional
+          environmentConfigs:
+            - type: Selector
+              selector:
+                mode: Single
+                matchLabels:
+                  - key: idp.rodevops.io/scope
+                    type: Value
+                    value: database-network
+                  - key: idp.rodevops.io/provider
+                    type: Value
+                    value: gcp-cloudsql
+                  - key: idp.rodevops.io/region
+                    type: FromCompositeFieldPath
+                    valueFromFieldPath: spec.region
     - step: render-cloudsql
       functionRef:
         name: function-go-templating
@@ -65,9 +95,25 @@ spec:
             {{- $public := $xr.spec.publicAccess | default false }}
             {{- $deletionProtection := $xr.spec.deletionProtection | default false }}
             {{- $network := $xr.spec.network | default dict }}
+            {{- $env := $.context | default dict | dig "apiextensions.crossplane.io/environment" dict }}
+            {{- $envVpcCidr := $env | dig "vpcCidr" "" }}
+            {{- $envPrivateNetwork := $env | dig "privateNetwork" "" }}
+            {{- $envAllocatedIpRange := $env | dig "allocatedIpRange" "" }}
+            {{- $envK8sTargetNs := $env | dig "k8sDatabaseTargetNamespace" "" }}
+            {{- $envK8sTargetPod := $env | dig "k8sDatabaseTargetPodLabel" "" }}
+            {{- $envK8sTargetPort := $env | dig "k8sDatabaseTargetPort" 0 }}
+            {{- $overridePrivateNetwork := $network | dig "privateNetwork" "" }}
+            {{- $resolvedPrivateNetwork := $overridePrivateNetwork | default $envPrivateNetwork }}
+            {{- $networkSource := "provider-default" }}
+            {{- if ne $overridePrivateNetwork "" }}
+              {{- $networkSource = "override" }}
+            {{- else if ne $envPrivateNetwork "" }}
+              {{- $networkSource = "environment-config" }}
+            {{- end }}
             {{- $ownerLabel := regexReplaceAll "[^a-z0-9_-]" ($xr.spec.owner | default "unknown" | lower) "-" }}
             {{- $pwdSecretName := printf "%s-cloudsql-password" $instanceName }}
             {{- $connSecretName := printf "%s-db-connection" $instanceName }}
+            {{- $netPolName := printf "%s-db-egress" $instanceName }}
             {{- $seedPwd := printf "Idp%s!" (substr 0 18 (sha256sum (printf "%s/%s/%s" $ns $xr.metadata.name ($xr.metadata.uid | default "local")))) }}
             {{- $instObs := $.observed.resources | default dict | dig "cloudsql-instance" dict }}
             {{- $instAt := $instObs | dig "resource" "status" "atProvider" dict }}
@@ -135,8 +181,11 @@ spec:
                   ipConfiguration:
                     ipv4Enabled: {{ $public }}
                     sslMode: ENCRYPTED_ONLY
-                    {{- if $network.privateNetwork }}
-                    privateNetwork: {{ $network.privateNetwork | quote }}
+                    {{- if $resolvedPrivateNetwork }}
+                    privateNetwork: {{ $resolvedPrivateNetwork | quote }}
+                    {{- end }}
+                    {{- if and (ne $envAllocatedIpRange "") (eq $overridePrivateNetwork "") }}
+                    allocatedIpRange: {{ $envAllocatedIpRange | quote }}
                     {{- end }}
                   backupConfiguration:
                     enabled: {{ $backupEnabled }}
@@ -197,6 +246,73 @@ spec:
                 passwordSecretRef:
                   name: {{ $pwdSecretName }}
                   key: password
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              name: {{ $netPolName }}
+              namespace: {{ $ns }}
+              annotations:
+                {{ setResourceNameAnnotation "db-network-policy" }}
+              labels:
+                team: {{ $xr.spec.team | quote }}
+                backstage.io/kubernetes-id: {{ $k8sId | quote }}
+            spec:
+              providerConfigRef:
+                kind: ClusterProviderConfig
+                name: default
+              forProvider:
+                manifest:
+                  apiVersion: networking.k8s.io/v1
+                  kind: NetworkPolicy
+                  metadata:
+                    name: {{ $netPolName }}
+                    namespace: {{ $ns }}
+                    labels:
+                      team: {{ $xr.spec.team | quote }}
+                      idp.rodevops.io/provider: "gcp-cloudsql"
+                      idp.rodevops.io/database: {{ $xr.metadata.name | quote }}
+                      backstage.io/kubernetes-id: {{ $k8sId | quote }}
+                  spec:
+                    podSelector:
+                      matchLabels:
+                        idp.rodevops.io/db-client: {{ $xr.metadata.name | quote }}
+                    policyTypes:
+                      - Egress
+                    egress:
+                      - to:
+                          - namespaceSelector:
+                              matchLabels:
+                                kubernetes.io/metadata.name: kube-system
+                        ports:
+                          - protocol: UDP
+                            port: 53
+                          - protocol: TCP
+                            port: 53
+                      - to:
+                          - ipBlock:
+                              cidr: {{ $envVpcCidr | default "10.0.0.0/8" | quote }}
+                        ports:
+                          - protocol: TCP
+                            port: {{ $defaultPort }}
+                      {{- if $envK8sTargetNs }}
+                      - to:
+                          - namespaceSelector:
+                              matchLabels:
+                                kubernetes.io/metadata.name: {{ $envK8sTargetNs | quote }}
+                            {{- if $envK8sTargetPod }}
+                            podSelector:
+                              matchLabels:
+                                app: {{ $envK8sTargetPod | quote }}
+                            {{- end }}
+                        ports:
+                          - protocol: TCP
+                            port: {{ $defaultPort }}
+                          {{- if gt (int $envK8sTargetPort) 0 }}
+                          - protocol: TCP
+                            port: {{ int $envK8sTargetPort }}
+                          {{- end }}
+                      {{- end }}
             {{- if $obsHost }}
             ---
             apiVersion: kubernetes.m.crossplane.io/v1alpha1
@@ -247,6 +363,12 @@ spec:
               {{- end }}
               port: {{ $defaultPort }}
               connectionSecretName: {{ $connSecretName }}
+              network:
+                source: {{ $networkSource | quote }}
+                {{- if $resolvedPrivateNetwork }}
+                privateNetwork: {{ $resolvedPrivateNetwork | quote }}
+                {{- end }}
+                networkPolicyName: {{ $netPolName | quote }}
     - step: auto-ready
       functionRef:
         name: function-auto-ready

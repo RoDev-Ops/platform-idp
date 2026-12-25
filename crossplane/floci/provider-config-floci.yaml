@@ -34,6 +34,7 @@ spec:
       - sts
       - iam
       - rds
+      - ec2
     url:
       type: Static
       static: http://floci.floci.svc.cluster.local:4566
