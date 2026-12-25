@@ -177,6 +177,7 @@ Todos os Software Templates da plataforma são versionados no monorepo irmão `.
 Cada aplicação criada pelos 4 templates nasce pronta para futuros deploys automatizados em **Kubernetes**, **AWS ECS** e **Google Cloud Run**:
 - **Porta HTTP:** `PORT` (padrão `8080`, bind `0.0.0.0`).
 - **Probes:** `GET /health` (liveness, sempre `200 OK`) e `GET /ready` (readiness, executa `SELECT 1` via `DATABASE_URL` com timeout de 2s → `200` ou `503`, ou `200` quando `database=none`).
+- **Observabilidade (Logs & Traces):** logs estruturados em **JSON** (`stdout`) correlacionados automaticamente com `trace_id`/`span_id`, tracing distribuído **OpenTelemetry** (W3C `traceparent`, `X-Trace-Id`/`X-Request-Id`, spans HTTP e `db.healthcheck`, exportação **OTLP/HTTP** via `OTEL_EXPORTER_OTLP_ENDPOINT`) e perfil local `observability` (Jaeger) no `docker-compose.yml`.
 - **Container & Dev Local:** `Dockerfile` multi-stage não-root com `HEALTHCHECK`, `.dockerignore`, `.env.example` e `docker-compose.yml`.
 - **Metadados, CI/CD & Governança:** `catalog-info.yaml` (`idp.rodevops.io/stack`, `database`, `deploy-target`, `deploy-manifest`), `deploy/idp-app.yaml` declarativo, `.github/workflows/ci-cd.yml` (testes/lint, *smoke test* `/health`, scan Trivy, push GHCR e atualização GitOps de `deploy/idp-app.yaml`) e `.github/workflows/pr-guard.yml` (`RoDev-Ops/validator-bot@v1`).
 
