@@ -1,0 +1,19 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: deny-public-database-without-approval
+policies:
+  - deny-public-database-without-approval.yaml
+resources:
+  - resources.yaml
+results:
+  - policy: deny-public-database-without-approval
+    isValidatingPolicy: true
+    kind: RelationalDatabase
+    resources: [private-db, approved-public-db]
+    result: pass
+  - policy: deny-public-database-without-approval
+    isValidatingPolicy: true
+    kind: RelationalDatabase
+    resources: [unapproved-public-db, prod-public-db]
+    result: fail

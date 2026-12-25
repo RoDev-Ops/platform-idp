@@ -170,8 +170,10 @@ export function parseGitSource(entity: Entity): GitSourceInfo | null {
       pathMatch?.[2] || deriveShortName(entity.metadata.name, ns);
 
     if (ns && shortName) {
+      const dbShort = shortName.replace(/^db-/, '');
       xrCandidates.push(
         `crossplane/resources/${ns}/storage-buckets/${shortName}/storage-bucket.yaml`,
+        `crossplane/resources/${ns}/databases/${dbShort}/relational-database.yaml`,
         `crossplane/buckets/${ns}/${shortName}/storage-bucket.yaml`,
         `crossplane/resources/${ns}/${shortName}/storage-bucket.yaml`,
       );

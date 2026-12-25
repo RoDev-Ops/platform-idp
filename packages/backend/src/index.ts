@@ -59,8 +59,16 @@ backend.add(import('@backstage/plugin-search-backend-module-pg'));
 backend.add(import('@backstage/plugin-search-backend-module-catalog'));
 backend.add(import('@backstage/plugin-search-backend-module-techdocs'));
 
-// kubernetes plugin
-backend.add(import('@backstage/plugin-kubernetes-backend'));
+// kubernetes plugin (requer K8S_URL e K8S_SA_TOKEN — carregados via `eval "$(scripts/k8s-env.sh)"`)
+// Evita travar a inicialização do backend (e o catalog processing engine) se as variáveis não forem exportadas.
+if (process.env.K8S_URL && process.env.K8S_SA_TOKEN) {
+  backend.add(import('@backstage/plugin-kubernetes-backend'));
+} else {
+  // eslint-disable-next-line no-console
+  console.warn(
+    '[idp] K8S_URL/K8S_SA_TOKEN não definidos — plugin Kubernetes desabilitado nesta sessão. Rode `eval "$(scripts/k8s-env.sh)"` antes de `yarn start` para habilitar /kubernetes.',
+  );
+}
 
 // user settings plugin
 backend.add(import('@backstage/plugin-user-settings-backend'));

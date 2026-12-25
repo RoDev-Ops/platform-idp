@@ -1,0 +1,8 @@
+# Provider Upjet AWS RDS v2 (suporte nativo a Managed Resources namespaced: rds.aws.m.upbound.io)
+# Compartilha a mesma linha v2.11.0 do provider-family-aws e provider-aws-s3 já instalados.
+apiVersion: pkg.crossplane.io/v1
+kind: Provider
+metadata:
+  name: provider-aws-rds
+spec:
+  package: xpkg.crossplane.io/crossplane-contrib/provider-aws-rds:v2.11.0

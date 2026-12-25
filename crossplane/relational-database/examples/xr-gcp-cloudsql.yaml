@@ -1,0 +1,26 @@
+apiVersion: idp.rodevops.io/v1alpha1
+kind: RelationalDatabase
+metadata:
+  name: analytics
+  namespace: orders-api
+  labels:
+    team: pagamentos
+    idp.rodevops.io/provider: gcp-cloudsql
+    backstage.io/kubernetes-id: orders-api-analytics
+spec:
+  provider: gcp-cloudsql
+  engine: postgresql
+  size: small
+  storageGb: 20
+  region: southamerica-east1
+  databaseName: analytics
+  highAvailability: false
+  backupRetentionDays: 7
+  deletionProtection: false
+  publicAccess: false
+  team: pagamentos
+  owner: RoDev-Ops
+  crossplane:
+    compositionSelector:
+      matchLabels:
+        provider: gcp-cloudsql

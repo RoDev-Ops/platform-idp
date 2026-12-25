@@ -1,0 +1,27 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: validate-database-provider-region
+spec:
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [idp.rodevops.io]
+        apiVersions: [v1alpha1]
+        operations: [CREATE, UPDATE]
+        resources: [relationaldatabases]
+  validations:
+    - expression: >-
+        (object.spec.provider == 'aws-rds' && object.spec.region in ['sa-east-1', 'us-east-1', 'us-west-2']) ||
+        (object.spec.provider == 'gcp-cloudsql' && object.spec.region in ['southamerica-east1', 'us-central1'])
+      message: "Região incompatível com spec.provider: use sa-east-1/us-east-1/us-west-2 para aws-rds ou southamerica-east1/us-central1 para gcp-cloudsql."
+    - expression: >-
+        !has(object.spec.crossplane) ||
+        !has(object.spec.crossplane.compositionSelector) ||
+        !has(object.spec.crossplane.compositionSelector.matchLabels) ||
+        !('provider' in object.spec.crossplane.compositionSelector.matchLabels) ||
+        object.spec.crossplane.compositionSelector.matchLabels['provider'] == object.spec.provider
+      message: "O label spec.crossplane.compositionSelector.matchLabels.provider deve ser idêntico a spec.provider."

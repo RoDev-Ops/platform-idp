@@ -59,27 +59,45 @@ Dev no Backstage (OAuth GitHub restrito à org)
 │   │   ├── composition-aws.yaml            # Composition S3 real (provider-aws-s3 v2 / Floci / AWS)
 │   │   ├── composition.yaml                # Composition mock em ConfigMap (referência/logs-app)
 │   │   └── xr-example.yaml                 # Exemplo de XR
+│   ├── relational-database/
+│   │   ├── definition.yaml                 # XRD v2 Namespaced RelationalDatabase (aws-rds / gcp-cloudsql)
+│   │   ├── composition-aws-rds.yaml        # Composition AWS RDS (provider-aws-rds v2 / Floci DinD / AWS)
+│   │   ├── composition-gcp-cloudsql.yaml   # Composition Google Cloud SQL (provider-gcp-sql v3 / gcp-sql-emulator / GCP)
+│   │   └── examples/                       # XRs de exemplo (xr-aws-rds.yaml, xr-gcp-cloudsql.yaml)
+│   ├── cloud/
+│   │   ├── provider-aws-rds.yaml           # Provider Upjet AWS RDS v2.11.0
+│   │   ├── provider-gcp-sql.yaml           # Provider Upjet GCP SQL v3.2.0 + DeploymentRuntimeConfig local
+│   │   └── provider-config-gcp-emulator.yaml # ClusterProviderConfig/gcp-default para emulador local
 │   └── floci/
 │       ├── provider-aws-s3.yaml            # Provider Upjet AWS S3 v2.11.0
-│       └── provider-config-floci.yaml      # Secret + ClusterProviderConfig apontando para Floci
-├── policies/                               # Guardrails Kyverno 1.20 (ValidatingPolicy CEL)
-│   ├── kustomization.yaml                  # Aplica RBAC + todas as 5 policies (kubectl apply -k)
+│       └── provider-config-floci.yaml      # Secret + ClusterProviderConfig apontando S3/RDS para Floci
+├── policies/                               # Guardrails Kyverno 1.20 (9 ValidatingPolicy CEL)
+│   ├── kustomization.yaml                  # Aplica RBAC + todas as 9 policies (kubectl apply -k)
 │   ├── rbac-kyverno-idp.yaml               # ClusterRole agregada para PolicyReports dos CRDs
 │   ├── deny-public-bucket-without-approval/
 │   ├── require-prod-compliance/
 │   ├── require-idp-governance/
 │   ├── validate-s3-bucket-naming/
-│   └── deny-direct-aws-buckets/
+│   ├── deny-direct-aws-buckets/
+│   ├── deny-public-database-without-approval/
+│   ├── require-prod-database-compliance/
+│   ├── validate-database-provider-region/
+│   └── deny-direct-cloud-databases/
 ├── k8s/
 │   ├── backstage-reader.yaml               # ServiceAccount/RBAC somente-leitura para o Backstage
 │   ├── argocd/
 │   │   ├── project-idp-infra.yaml          # AppProject restrito (apenas idp.rodevops.io/*)
 │   │   └── applicationset-infra.yaml       # ApplicationSet multi-repo (scmProvider + git)
-│   └── floci/
-│       └── floci.yaml                      # Floci S3 (:4566 / NodePort 30566) + Floci UI (:4500 / 30500)
+│   ├── floci/
+│   │   └── floci.yaml                      # Floci S3+RDS (+ DinD :4566 / 30566) + Floci UI (:4500 / 30500)
+│   └── gcp-emulator/
+│       ├── app.py                          # Emulador Cloud SQL Admin API v1beta4 + Console Web UI
+│       ├── Dockerfile
+│       └── gcp-emulator.yaml               # Deployment + Service NodePort 30510 (namespace gcp-emulator)
 ├── scripts/
 │   ├── k8s-env.sh                          # Exporta K8S_URL e K8S_SA_TOKEN para o Backstage
-│   └── argocd-github-auth.sh               # Cria Secrets GitHub do Argo CD a partir do .env
+│   ├── argocd-github-auth.sh               # Cria Secrets GitHub do Argo CD a partir do .env
+│   └── crossplane-cloud-auth.sh            # Configura credenciais reais AWS/GCP fora do Git
 ├── catalog/
 │   ├── logs-app.yaml                       # Exemplo local de Resource no catálogo
 │   └── platform-admins.yaml                # Grupo group:default/platform-admins (notificações de PRs de infra)
@@ -122,11 +140,11 @@ GITHUB_TOKEN=...
 
 ```bash
 nvm use 24
-set -a; source .env; set +a
-eval "$(scripts/k8s-env.sh)"
 yarn install
-yarn start
+yarn dev   # carrega automaticamente .env + scripts/k8s-env.sh (K8S_URL / K8S_SA_TOKEN) e inicia o Backstage
 ```
+
+*(Ou manualmente: `set -a; source .env; set +a && eval "$(scripts/k8s-env.sh)" && yarn start`.)*
 
 Acesse **`http://localhost:3000`**.
 
@@ -152,6 +170,7 @@ Todos os Software Templates da plataforma são versionados no monorepo irmão `.
 | **Golang + Gin** | `templates/go-gin` | `service` | Go 1.25, *Standard Go Project Layout*, `pgx`/`go-sql-driver/mysql`, *graceful shutdown* |
 | **Java 21 + Spring Boot 3** | `templates/java-spring` | `service` | Spring Boot 3.4, Maven, conversão automática de `DATABASE_URL` URI → HikariCP JDBC, MockMvc |
 | **Storage Bucket (Crossplane)** | `templates/storage-bucket` | `infrastructure` | Aloca `StorageBucket` via PR em repositório existente com `ProjectRepoPicker` e notificação aos Platform Admins |
+| **Relational Database (RDS / Cloud SQL)** | `templates/relational-database` | `infrastructure` | Aloca `RelationalDatabase` (PostgreSQL/MySQL na AWS RDS ou Google Cloud SQL) via PR com `ProjectRepoPicker`, Secret `DATABASE_URL` e notificação aos Platform Admins |
 | **Novo System (Catálogo)** | `templates/system` | `governance` | Cadastra `kind: System` 100% self-service via PR em `idp-templates/catalog/systems/` com notificação aos Platform Admins |
 
 #### Contrato Unificado das Aplicações (Preparado para Argo CD + Crossplane)
@@ -251,8 +270,11 @@ Em vez de simular buckets com `ConfigMap`, o cluster provisiona **buckets S3 rea
 ```bash
 NODE_IP=$(kubectl get nodes -o jsonpath='{.items[0].status.addresses[?(@.type=="InternalIP")].address}')
 
-# Interface Web Floci UI:
+# Interface Web Floci UI (S3 + RDS):
 echo "http://${NODE_IP}:30500"
+
+# Interface Web GCP Cloud SQL Emulator:
+echo "http://${NODE_IP}:30510"
 
 # Listar buckets via AWS CLI / curl:
 curl "http://${NODE_IP}:30566/"
@@ -270,14 +292,18 @@ Todas as policies usam **`ValidatingPolicy` (`policies.kyverno.io/v1`) com CEL**
 | --- | --- | --- |
 | `deny-public-bucket-without-approval` | `StorageBucket` | Bloqueia `spec.publicAccess=true` em `*-prod` (sem exceção) e fora de prod exige annotation `idp.rodevops.io/public-access-approved: "true"`. |
 | `require-prod-compliance` | `StorageBucket` (`*-prod`) | Em produção, exige `spec.versioning=true` e `spec.region == "sa-east-1"` (LGPD). |
-| `require-idp-governance` | `StorageBucket` | Exige `spec.owner` preenchido, `spec.team` em formato DNS-1123 (`^[a-z0-9-]+$`), label `backstage.io/kubernetes-id` e proíbe namespaces reservados da plataforma. |
+| `require-idp-governance` | `StorageBucket` / `RelationalDatabase` | Exige `spec.owner` preenchido, `spec.team` em formato DNS-1123 (`^[a-z0-9-]+$`), label `backstage.io/kubernetes-id` e proíbe namespaces reservados da plataforma. |
 | `validate-s3-bucket-naming` | `StorageBucket` | Valida que `<namespace>-<name>` tem entre 3 e 63 caracteres válidos no S3. |
 | `deny-direct-aws-buckets` | `Bucket` (`s3.aws.m.upbound.io`) | Bloqueia criação direta de `Bucket` AWS sem `ownerReferences` de um `StorageBucket` (`idp.rodevops.io`), impedindo bypass dos guardrails da plataforma. |
+| `deny-public-database-without-approval` | `RelationalDatabase` | Bloqueia `spec.publicAccess=true` em `*-prod` sem exceção e exige `idp.rodevops.io/public-access-approved: "true"` fora de produção. |
+| `require-prod-database-compliance` | `RelationalDatabase` (`*-prod`) | Em produção, exige `highAvailability=true`, `deletionProtection=true`, `backupRetentionDays >= 7`, `storageGb >= 50` e região Brasil (`sa-east-1` ou `southamerica-east1`). |
+| `validate-database-provider-region` | `RelationalDatabase` | Garante consistência entre `spec.provider`, `spec.region` e `spec.crossplane.compositionSelector.matchLabels.provider`. |
+| `deny-direct-cloud-databases` | `Instance` (RDS) / `DatabaseInstance` (Cloud SQL) | Bloqueia criação direta de instâncias RDS ou Cloud SQL sem `ownerReferences` de um `RelationalDatabase`. |
 
 ### Aplicar, inspecionar relatórios e testar policies
 
 ```bash
-# Aplicar RBAC agregado (para PolicyReports) + todas as 5 policies
+# Aplicar RBAC agregado (para PolicyReports) + todas as 9 policies
 kubectl apply -k policies/
 
 # Verificar status READY e relatórios de conformidade no cluster

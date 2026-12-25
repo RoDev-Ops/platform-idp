@@ -1,0 +1,28 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: deny-direct-cloud-databases
+spec:
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [rds.aws.m.upbound.io]
+        apiVersions: ['*']
+        operations: [CREATE, UPDATE]
+        resources: [instances]
+      - apiGroups: [sql.gcp.m.upbound.io]
+        apiVersions: ['*']
+        operations: [CREATE, UPDATE]
+        resources: [databaseinstances]
+  validations:
+    - expression: >-
+        has(object.metadata.ownerReferences) &&
+        object.metadata.ownerReferences.exists(
+          ref,
+          ref.apiVersion.startsWith('idp.rodevops.io/') &&
+          ref.kind == 'RelationalDatabase'
+        )
+      message: "Criação direta de RDS Instance ou Cloud SQL DatabaseInstance não é permitida. Solicite o banco via RelationalDatabase (idp.rodevops.io/v1alpha1) no Backstage."

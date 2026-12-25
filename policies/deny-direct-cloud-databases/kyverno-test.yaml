@@ -1,0 +1,29 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: deny-direct-cloud-databases
+policies:
+  - deny-direct-cloud-databases.yaml
+resources:
+  - resources.yaml
+results:
+  - policy: deny-direct-cloud-databases
+    isValidatingPolicy: true
+    kind: Instance
+    resources: [managed-rds]
+    result: pass
+  - policy: deny-direct-cloud-databases
+    isValidatingPolicy: true
+    kind: Instance
+    resources: [rogue-rds]
+    result: fail
+  - policy: deny-direct-cloud-databases
+    isValidatingPolicy: true
+    kind: DatabaseInstance
+    resources: [managed-cloudsql]
+    result: pass
+  - policy: deny-direct-cloud-databases
+    isValidatingPolicy: true
+    kind: DatabaseInstance
+    resources: [rogue-cloudsql]
+    result: fail

@@ -33,6 +33,7 @@ spec:
       - s3control
       - sts
       - iam
+      - rds
     url:
       type: Static
       static: http://floci.floci.svc.cluster.local:4566

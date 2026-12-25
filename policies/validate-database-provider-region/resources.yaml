@@ -1,0 +1,59 @@
+apiVersion: idp.rodevops.io/v1alpha1
+kind: RelationalDatabase
+metadata:
+  name: valid-rds
+  namespace: orders-api
+spec:
+  provider: aws-rds
+  engine: postgresql
+  region: sa-east-1
+  team: pagamentos
+  owner: RoDev-Ops
+  crossplane:
+    compositionSelector:
+      matchLabels:
+        provider: aws-rds
+---
+apiVersion: idp.rodevops.io/v1alpha1
+kind: RelationalDatabase
+metadata:
+  name: valid-gcp
+  namespace: orders-api
+spec:
+  provider: gcp-cloudsql
+  engine: mysql
+  region: southamerica-east1
+  team: pagamentos
+  owner: RoDev-Ops
+  crossplane:
+    compositionSelector:
+      matchLabels:
+        provider: gcp-cloudsql
+---
+apiVersion: idp.rodevops.io/v1alpha1
+kind: RelationalDatabase
+metadata:
+  name: mismatch-region
+  namespace: orders-api
+spec:
+  provider: aws-rds
+  engine: postgresql
+  region: southamerica-east1
+  team: pagamentos
+  owner: RoDev-Ops
+---
+apiVersion: idp.rodevops.io/v1alpha1
+kind: RelationalDatabase
+metadata:
+  name: mismatch-selector
+  namespace: orders-api
+spec:
+  provider: gcp-cloudsql
+  engine: postgresql
+  region: southamerica-east1
+  team: pagamentos
+  owner: RoDev-Ops
+  crossplane:
+    compositionSelector:
+      matchLabels:
+        provider: aws-rds

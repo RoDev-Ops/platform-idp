@@ -1,0 +1,79 @@
+apiVersion: idp.rodevops.io/v1alpha1
+kind: RelationalDatabase
+metadata:
+  name: prod-compliant-rds
+  namespace: orders-api-prod
+spec:
+  provider: aws-rds
+  engine: postgresql
+  region: sa-east-1
+  storageGb: 100
+  highAvailability: true
+  deletionProtection: true
+  backupRetentionDays: 14
+  team: pagamentos
+  owner: RoDev-Ops
+---
+apiVersion: idp.rodevops.io/v1alpha1
+kind: RelationalDatabase
+metadata:
+  name: prod-compliant-cloudsql
+  namespace: orders-api-prod
+spec:
+  provider: gcp-cloudsql
+  engine: postgresql
+  region: southamerica-east1
+  storageGb: 50
+  highAvailability: true
+  deletionProtection: true
+  backupRetentionDays: 7
+  team: pagamentos
+  owner: RoDev-Ops
+---
+apiVersion: idp.rodevops.io/v1alpha1
+kind: RelationalDatabase
+metadata:
+  name: dev-small-db
+  namespace: orders-api
+spec:
+  provider: aws-rds
+  engine: postgresql
+  region: us-east-1
+  storageGb: 20
+  highAvailability: false
+  deletionProtection: false
+  backupRetentionDays: 1
+  team: pagamentos
+  owner: RoDev-Ops
+---
+apiVersion: idp.rodevops.io/v1alpha1
+kind: RelationalDatabase
+metadata:
+  name: prod-noncompliant-ha
+  namespace: orders-api-prod
+spec:
+  provider: aws-rds
+  engine: postgresql
+  region: sa-east-1
+  storageGb: 50
+  highAvailability: false
+  deletionProtection: true
+  backupRetentionDays: 7
+  team: pagamentos
+  owner: RoDev-Ops
+---
+apiVersion: idp.rodevops.io/v1alpha1
+kind: RelationalDatabase
+metadata:
+  name: prod-wrong-region
+  namespace: orders-api-prod
+spec:
+  provider: gcp-cloudsql
+  engine: postgresql
+  region: us-central1
+  storageGb: 50
+  highAvailability: true
+  deletionProtection: true
+  backupRetentionDays: 7
+  team: pagamentos
+  owner: RoDev-Ops

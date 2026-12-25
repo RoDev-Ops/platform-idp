@@ -1,0 +1,25 @@
+# Credencial local (AccessToken dummy) + ClusterProviderConfig apontando o provider-gcp-sql v3
+# para o emulador local (k8s/gcp-emulator/).
+# Em produção (GCP real), remova `runtimeConfigRef` em provider-gcp-sql.yaml e execute
+# `scripts/crossplane-cloud-auth.sh --target-default` com sua Service Account GCP real.
+apiVersion: v1
+kind: Secret
+metadata:
+  name: gcp-emulator-creds
+  namespace: crossplane-system
+type: Opaque
+stringData:
+  token: "local-emulator-token"
+---
+apiVersion: gcp.m.upbound.io/v1beta1
+kind: ClusterProviderConfig
+metadata:
+  name: gcp-default
+spec:
+  projectID: idp-local-project
+  credentials:
+    source: AccessToken
+    secretRef:
+      namespace: crossplane-system
+      name: gcp-emulator-creds
+      key: token

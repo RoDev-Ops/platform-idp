@@ -1,0 +1,30 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: deny-public-database-without-approval
+spec:
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [idp.rodevops.io]
+        apiVersions: [v1alpha1]
+        operations: [CREATE, UPDATE]
+        resources: [relationaldatabases]
+  validations:
+    - expression: >-
+        !has(object.spec.publicAccess) ||
+        object.spec.publicAccess != true ||
+        !object.metadata.namespace.endsWith('-prod')
+      message: "Bancos de dados com acesso público (spec.publicAccess=true) são estritamente proibidos em namespaces de produção (*-prod)."
+    - expression: >-
+        !has(object.spec.publicAccess) ||
+        object.spec.publicAccess != true ||
+        (
+          has(object.metadata.annotations) &&
+          'idp.rodevops.io/public-access-approved' in object.metadata.annotations &&
+          object.metadata.annotations['idp.rodevops.io/public-access-approved'] == 'true'
+        )
+      message: "Para habilitar acesso público fora de produção, é obrigatório incluir a annotation 'idp.rodevops.io/public-access-approved: \"true\"' após aprovação de segurança."

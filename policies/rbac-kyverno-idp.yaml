@@ -12,6 +12,8 @@ rules:
   - apiGroups:
       - idp.rodevops.io
       - s3.aws.m.upbound.io
+      - rds.aws.m.upbound.io
+      - sql.gcp.m.upbound.io
     resources:
       - '*'
     verbs:

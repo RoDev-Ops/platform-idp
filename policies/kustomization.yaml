@@ -7,3 +7,7 @@ resources:
   - require-idp-governance/require-idp-governance.yaml
   - validate-s3-bucket-naming/validate-s3-bucket-naming.yaml
   - deny-direct-aws-buckets/deny-direct-aws-buckets.yaml
+  - deny-public-database-without-approval/deny-public-database-without-approval.yaml
+  - require-prod-database-compliance/require-prod-database-compliance.yaml
+  - validate-database-provider-region/validate-database-provider-region.yaml
+  - deny-direct-cloud-databases/deny-direct-cloud-databases.yaml

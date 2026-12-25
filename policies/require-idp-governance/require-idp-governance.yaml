@@ -12,7 +12,7 @@ spec:
       - apiGroups: [idp.rodevops.io]
         apiVersions: [v1alpha1]
         operations: [CREATE, UPDATE]
-        resources: [storagebuckets]
+        resources: [storagebuckets, relationaldatabases]
   validations:
     - expression: "has(object.spec.owner) && object.spec.owner.trim() != ''"
       message: "O campo 'spec.owner' é obrigatório para rastreabilidade e governança no IdP."
@@ -33,6 +33,7 @@ spec:
           'crossplane-system',
           'kyverno',
           'floci',
+          'gcp-emulator',
           'backstage'
         ])
       message: "Não é permitido provisionar recursos do IdP em namespaces reservados da plataforma ou do sistema."

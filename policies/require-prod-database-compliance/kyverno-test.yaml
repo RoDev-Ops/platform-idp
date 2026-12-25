@@ -1,0 +1,24 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: require-prod-database-compliance
+policies:
+  - require-prod-database-compliance.yaml
+resources:
+  - resources.yaml
+results:
+  - policy: require-prod-database-compliance
+    isValidatingPolicy: true
+    kind: RelationalDatabase
+    resources: [prod-compliant-rds, prod-compliant-cloudsql]
+    result: pass
+  - policy: require-prod-database-compliance
+    isValidatingPolicy: true
+    kind: RelationalDatabase
+    resources: [dev-small-db]
+    result: skip
+  - policy: require-prod-database-compliance
+    isValidatingPolicy: true
+    kind: RelationalDatabase
+    resources: [prod-noncompliant-ha, prod-wrong-region]
+    result: fail

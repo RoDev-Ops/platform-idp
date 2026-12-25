@@ -1,0 +1,126 @@
+apiVersion: apiextensions.crossplane.io/v2
+kind: CompositeResourceDefinition
+metadata:
+  name: relationaldatabases.idp.rodevops.io
+spec:
+  group: idp.rodevops.io
+  scope: Namespaced
+  defaultCompositionRef:
+    name: relationaldatabases.aws-rds.idp.rodevops.io
+  names:
+    kind: RelationalDatabase
+    plural: relationaldatabases
+  versions:
+    - name: v1alpha1
+      served: true
+      referenceable: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          required: [spec]
+          properties:
+            spec:
+              type: object
+              required: [provider, engine, region, team, owner]
+              properties:
+                provider:
+                  type: string
+                  enum: [aws-rds, gcp-cloudsql]
+                  description: Provedor cloud de banco gerenciado (AWS RDS ou Google Cloud SQL).
+                engine:
+                  type: string
+                  enum: [postgresql, mysql]
+                  default: postgresql
+                  description: Engine relacional (PostgreSQL ou MySQL).
+                engineVersion:
+                  type: string
+                  description: >-
+                    Versão principal do engine (ex.: "16" para PostgreSQL, "8.0" para MySQL).
+                    Se omitido, a Composition aplica a versão padrão homologada.
+                size:
+                  type: string
+                  enum: [small, medium, large]
+                  default: small
+                  description: Porte abstraído (t-shirt sizing traduzido por cada provedor).
+                storageGb:
+                  type: integer
+                  minimum: 20
+                  maximum: 1000
+                  default: 20
+                  description: Capacidade inicial de armazenamento em GiB.
+                region:
+                  type: string
+                  enum:
+                    - sa-east-1
+                    - us-east-1
+                    - us-west-2
+                    - southamerica-east1
+                    - us-central1
+                  description: Região cloud compatível com o provider selecionado.
+                databaseName:
+                  type: string
+                  default: app
+                  pattern: '^[a-z][a-z0-9_]{1,30}$'
+                  description: Nome do database lógico inicial criado na instância.
+                highAvailability:
+                  type: boolean
+                  default: false
+                  description: Habilita Multi-AZ (AWS RDS) ou REGIONAL (Google Cloud SQL).
+                backupRetentionDays:
+                  type: integer
+                  minimum: 0
+                  maximum: 35
+                  default: 7
+                  description: Dias (ou contagem) de retenção de backups automáticos.
+                publicAccess:
+                  type: boolean
+                  default: false
+                  description: >-
+                    Permite acesso público pela internet. Bloqueado por padrão e sujeito
+                    às policies Kyverno da plataforma.
+                deletionProtection:
+                  type: boolean
+                  default: false
+                  description: >-
+                    Protege a instância contra deleção acidental (obrigatório em namespaces *-prod).
+                network:
+                  type: object
+                  description: Configurações opcionais de rede/VPC para ambientes cloud customizados.
+                  properties:
+                    subnetGroupName:
+                      type: string
+                      description: DB Subnet Group existente (AWS RDS).
+                    securityGroupIds:
+                      type: array
+                      items:
+                        type: string
+                      description: Lista de Security Group IDs (AWS RDS).
+                    privateNetwork:
+                      type: string
+                      description: Self-link da VPC privada para Private Services Access (GCP Cloud SQL).
+                team:
+                  type: string
+                  minLength: 2
+                  description: Time dono do banco (vira label no K8s e tag/userLabel na nuvem).
+                owner:
+                  type: string
+                  minLength: 2
+                  description: Responsável pelo recurso (login GitHub).
+            status:
+              type: object
+              properties:
+                instanceName:
+                  type: string
+                  description: Nome da instância provisionada no provedor.
+                provider:
+                  type: string
+                  description: Provedor utilizado (aws-rds ou gcp-cloudsql).
+                endpoint:
+                  type: string
+                  description: Endereço ou connectionName retornado pelo provedor.
+                port:
+                  type: integer
+                  description: Porta TCP do banco (5432 ou 3306).
+                connectionSecretName:
+                  type: string
+                  description: Nome do Secret Kubernetes com DATABASE_URL no namespace do serviço.

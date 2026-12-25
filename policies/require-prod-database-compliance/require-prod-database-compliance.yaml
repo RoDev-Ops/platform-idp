@@ -1,0 +1,31 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-prod-database-compliance
+spec:
+  validationActions: [Deny]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [idp.rodevops.io]
+        apiVersions: [v1alpha1]
+        operations: [CREATE, UPDATE]
+        resources: [relationaldatabases]
+  matchConditions:
+    - name: only-prod-namespaces
+      expression: "object.metadata.namespace.endsWith('-prod')"
+  validations:
+    - expression: "has(object.spec.highAvailability) && object.spec.highAvailability == true"
+      message: "Em produção (*-prod), bancos de dados devem habilitar alta disponibilidade (spec.highAvailability=true)."
+    - expression: "has(object.spec.deletionProtection) && object.spec.deletionProtection == true"
+      message: "Em produção (*-prod), bancos de dados devem habilitar proteção contra exclusão (spec.deletionProtection=true)."
+    - expression: "has(object.spec.backupRetentionDays) && object.spec.backupRetentionDays >= 7"
+      message: "Em produção (*-prod), a retenção de backup (spec.backupRetentionDays) deve ser de no mínimo 7 dias."
+    - expression: "has(object.spec.storageGb) && object.spec.storageGb >= 50"
+      message: "Em produção (*-prod), o armazenamento mínimo do banco (spec.storageGb) é de 50 GiB."
+    - expression: >-
+        (object.spec.provider == 'aws-rds' && object.spec.region == 'sa-east-1') ||
+        (object.spec.provider == 'gcp-cloudsql' && object.spec.region == 'southamerica-east1')
+      message: "Em produção (*-prod), bancos de dados devem ser provisionados no Brasil por conformidade LGPD (sa-east-1 na AWS ou southamerica-east1 no GCP)."

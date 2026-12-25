@@ -1,0 +1,55 @@
+apiVersion: idp.rodevops.io/v1alpha1
+kind: RelationalDatabase
+metadata:
+  name: private-db
+  namespace: orders-api
+spec:
+  provider: aws-rds
+  engine: postgresql
+  region: sa-east-1
+  publicAccess: false
+  team: pagamentos
+  owner: RoDev-Ops
+---
+apiVersion: idp.rodevops.io/v1alpha1
+kind: RelationalDatabase
+metadata:
+  name: approved-public-db
+  namespace: orders-api
+  annotations:
+    idp.rodevops.io/public-access-approved: "true"
+spec:
+  provider: aws-rds
+  engine: postgresql
+  region: sa-east-1
+  publicAccess: true
+  team: pagamentos
+  owner: RoDev-Ops
+---
+apiVersion: idp.rodevops.io/v1alpha1
+kind: RelationalDatabase
+metadata:
+  name: unapproved-public-db
+  namespace: orders-api
+spec:
+  provider: gcp-cloudsql
+  engine: postgresql
+  region: southamerica-east1
+  publicAccess: true
+  team: pagamentos
+  owner: RoDev-Ops
+---
+apiVersion: idp.rodevops.io/v1alpha1
+kind: RelationalDatabase
+metadata:
+  name: prod-public-db
+  namespace: orders-api-prod
+  annotations:
+    idp.rodevops.io/public-access-approved: "true"
+spec:
+  provider: aws-rds
+  engine: postgresql
+  region: sa-east-1
+  publicAccess: true
+  team: pagamentos
+  owner: RoDev-Ops

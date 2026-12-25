@@ -21,6 +21,10 @@ spec:
       server: https://kubernetes.default.svc
     - namespace: '!backstage'
       server: https://kubernetes.default.svc
+    - namespace: '!floci'
+      server: https://kubernetes.default.svc
+    - namespace: '!gcp-emulator'
+      server: https://kubernetes.default.svc
     - namespace: '*'
       server: https://kubernetes.default.svc
   # Necessário para o syncOption CreateNamespace=true criar namespaces de projetos/times;

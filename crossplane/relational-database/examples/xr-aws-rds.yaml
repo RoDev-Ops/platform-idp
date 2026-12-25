@@ -1,0 +1,26 @@
+apiVersion: idp.rodevops.io/v1alpha1
+kind: RelationalDatabase
+metadata:
+  name: main
+  namespace: orders-api
+  labels:
+    team: pagamentos
+    idp.rodevops.io/provider: aws-rds
+    backstage.io/kubernetes-id: orders-api-main
+spec:
+  provider: aws-rds
+  engine: postgresql
+  size: small
+  storageGb: 20
+  region: sa-east-1
+  databaseName: orders
+  highAvailability: false
+  backupRetentionDays: 7
+  deletionProtection: false
+  publicAccess: false
+  team: pagamentos
+  owner: RoDev-Ops
+  crossplane:
+    compositionSelector:
+      matchLabels:
+        provider: aws-rds

@@ -1,4 +1,5 @@
 # Floci (https://floci.io) — emulador AWS local leve (porta 4566) para o cluster kind-platform.
+# Inclui sidecar docker:27-dind (apenas dev local) para habilitar AWS RDS real no Floci.
 # Endpoint interno no cluster: http://floci.floci.svc.cluster.local:4566
 apiVersion: v1
 kind: Namespace
@@ -14,6 +15,8 @@ metadata:
     app: floci
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: floci
@@ -25,31 +28,65 @@ spec:
       # Evita que o K8s injete FLOCI_PORT=tcp://... (colide com floci.port do Quarkus)
       enableServiceLinks: false
       containers:
+        - name: dind
+          image: docker:27-dind
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            privileged: true
+          env:
+            - name: DOCKER_TLS_CERTDIR
+              value: ""
+          args:
+            - --tls=false
+          ports:
+            - name: docker
+              containerPort: 2375
+          readinessProbe:
+            tcpSocket:
+              port: 2375
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 2Gi
+          volumeMounts:
+            - name: dind-storage
+              mountPath: /var/lib/docker
         - name: floci
           image: floci/floci:latest
           imagePullPolicy: IfNotPresent
           env:
             - name: FLOCI_PORT
               value: "4566"
+            - name: FLOCI_DOCKER_DOCKER_HOST
+              value: "tcp://127.0.0.1:2375"
+            - name: FLOCI_HOSTNAME
+              value: "floci.floci.svc.cluster.local"
           ports:
             - name: http
               containerPort: 4566
           readinessProbe:
             tcpSocket:
               port: 4566
-            initialDelaySeconds: 2
+            initialDelaySeconds: 3
             periodSeconds: 5
           livenessProbe:
             tcpSocket:
               port: 4566
-            initialDelaySeconds: 5
+            initialDelaySeconds: 8
             periodSeconds: 10
           resources:
             requests:
               cpu: 50m
-              memory: 64Mi
+              memory: 128Mi
             limits:
-              memory: 256Mi
+              memory: 512Mi
+      volumes:
+        - name: dind-storage
+          emptyDir: {}
 ---
 apiVersion: v1
 kind: Service

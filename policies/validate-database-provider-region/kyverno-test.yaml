@@ -1,0 +1,19 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: validate-database-provider-region
+policies:
+  - validate-database-provider-region.yaml
+resources:
+  - resources.yaml
+results:
+  - policy: validate-database-provider-region
+    isValidatingPolicy: true
+    kind: RelationalDatabase
+    resources: [valid-rds, valid-gcp]
+    result: pass
+  - policy: validate-database-provider-region
+    isValidatingPolicy: true
+    kind: RelationalDatabase
+    resources: [mismatch-region, mismatch-selector]
+    result: fail

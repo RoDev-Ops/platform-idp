@@ -47,6 +47,12 @@ rules:
   - apiGroups: [s3.aws.m.upbound.io]
     resources: ['*']
     verbs: [get, list, watch]
+  - apiGroups: [rds.aws.m.upbound.io]
+    resources: ['*']
+    verbs: [get, list, watch]
+  - apiGroups: [sql.gcp.m.upbound.io]
+    resources: ['*']
+    verbs: [get, list, watch]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

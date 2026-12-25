@@ -1,0 +1,252 @@
+# Composition Google Cloud SQL (Crossplane v2 — Managed Resources namespaced sql.gcp.m.upbound.io/v1beta1).
+# Funciona tanto com o emulador local gcp-sql-emulator (k8s/gcp-emulator/) quanto com o GCP real,
+# removendo apenas o runtimeConfigRef de provider-gcp-sql.yaml e configurando credenciais reais
+# em ClusterProviderConfig/gcp-default via scripts/crossplane-cloud-auth.sh.
+apiVersion: apiextensions.crossplane.io/v1
+kind: Composition
+metadata:
+  name: relationaldatabases.gcp-cloudsql.idp.rodevops.io
+  labels:
+    provider: gcp-cloudsql
+spec:
+  compositeTypeRef:
+    apiVersion: idp.rodevops.io/v1alpha1
+    kind: RelationalDatabase
+  mode: Pipeline
+  pipeline:
+    - step: render-cloudsql
+      functionRef:
+        name: function-go-templating
+      input:
+        apiVersion: gotemplating.fn.crossplane.io/v1beta1
+        kind: GoTemplate
+        source: Inline
+        inline:
+          template: |
+            {{- $xr := .observed.composite.resource }}
+            {{- $ns := $xr.metadata.namespace }}
+            {{- $instanceName := printf "%s-%s" $ns $xr.metadata.name }}
+            {{- $k8sId := $xr.metadata.labels | default dict | dig "backstage.io/kubernetes-id" $instanceName }}
+            {{- $engine := $xr.spec.engine | default "postgresql" }}
+            {{- $dbVersion := "POSTGRES_16" }}
+            {{- $defaultPort := 5432 }}
+            {{- $urlScheme := "postgresql" }}
+            {{- if eq $engine "mysql" }}
+              {{- $dbVersion = "MYSQL_8_0" }}
+              {{- $defaultPort = 3306 }}
+              {{- $urlScheme = "mysql" }}
+            {{- end }}
+            {{- if $xr.spec.engineVersion }}
+              {{- if eq $engine "mysql" }}
+                {{- $dbVersion = printf "MYSQL_%s" (replace "." "_" $xr.spec.engineVersion) }}
+              {{- else }}
+                {{- $dbVersion = printf "POSTGRES_%s" (replace "." "_" $xr.spec.engineVersion) }}
+              {{- end }}
+            {{- end }}
+            {{- $size := $xr.spec.size | default "small" }}
+            {{- $tier := "db-f1-micro" }}
+            {{- if eq $size "medium" }}
+              {{- $tier = "db-custom-2-4096" }}
+            {{- else if eq $size "large" }}
+              {{- $tier = "db-custom-4-16384" }}
+            {{- end }}
+            {{- $storageGb := $xr.spec.storageGb | default 20 }}
+            {{- $dbName := $xr.spec.databaseName | default "app" }}
+            {{- $ha := $xr.spec.highAvailability | default false }}
+            {{- $availability := "ZONAL" }}
+            {{- if $ha }}
+              {{- $availability = "REGIONAL" }}
+            {{- end }}
+            {{- $backupDays := 7 }}
+            {{- if hasKey $xr.spec "backupRetentionDays" }}
+              {{- $backupDays = $xr.spec.backupRetentionDays }}
+            {{- end }}
+            {{- $backupEnabled := gt (int $backupDays) 0 }}
+            {{- $public := $xr.spec.publicAccess | default false }}
+            {{- $deletionProtection := $xr.spec.deletionProtection | default false }}
+            {{- $network := $xr.spec.network | default dict }}
+            {{- $ownerLabel := regexReplaceAll "[^a-z0-9_-]" ($xr.spec.owner | default "unknown" | lower) "-" }}
+            {{- $pwdSecretName := printf "%s-cloudsql-password" $instanceName }}
+            {{- $connSecretName := printf "%s-db-connection" $instanceName }}
+            {{- $seedPwd := printf "Idp%s!" (substr 0 18 (sha256sum (printf "%s/%s/%s" $ns $xr.metadata.name ($xr.metadata.uid | default "local")))) }}
+            {{- $instObs := $.observed.resources | default dict | dig "cloudsql-instance" dict }}
+            {{- $instAt := $instObs | dig "resource" "status" "atProvider" dict }}
+            {{- $obsHost := $instAt | dig "privateIpAddress" "" }}
+            {{- if not $obsHost }}
+              {{- $obsHost = $instAt | dig "firstIpAddress" "" }}
+            {{- end }}
+            {{- $obsConnName := $instAt | dig "connectionName" "" }}
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              name: {{ $pwdSecretName }}
+              namespace: {{ $ns }}
+              annotations:
+                {{ setResourceNameAnnotation "cloudsql-password-secret" }}
+              labels:
+                team: {{ $xr.spec.team | quote }}
+                backstage.io/kubernetes-id: {{ $k8sId | quote }}
+            spec:
+              providerConfigRef:
+                kind: ClusterProviderConfig
+                name: default
+              forProvider:
+                manifest:
+                  apiVersion: v1
+                  kind: Secret
+                  metadata:
+                    name: {{ $pwdSecretName }}
+                    namespace: {{ $ns }}
+                    labels:
+                      team: {{ $xr.spec.team | quote }}
+                      backstage.io/kubernetes-id: {{ $k8sId | quote }}
+                  type: Opaque
+                  stringData:
+                    password: {{ $seedPwd | quote }}
+            ---
+            apiVersion: sql.gcp.m.upbound.io/v1beta1
+            kind: DatabaseInstance
+            metadata:
+              name: {{ $instanceName }}
+              namespace: {{ $ns }}
+              annotations:
+                {{ setResourceNameAnnotation "cloudsql-instance" }}
+                crossplane.io/external-name: {{ $instanceName }}
+              labels:
+                team: {{ $xr.spec.team | quote }}
+                idp.rodevops.io/provider: "gcp-cloudsql"
+                backstage.io/kubernetes-id: {{ $k8sId | quote }}
+            spec:
+              providerConfigRef:
+                kind: ClusterProviderConfig
+                name: gcp-default
+              writeConnectionSecretToRef:
+                name: {{ printf "%s-cloudsql-conn" $instanceName }}
+              forProvider:
+                region: {{ $xr.spec.region }}
+                databaseVersion: {{ $dbVersion }}
+                deletionProtection: {{ $deletionProtection }}
+                settings:
+                  tier: {{ $tier }}
+                  availabilityType: {{ $availability }}
+                  diskSize: {{ $storageGb }}
+                  diskAutoresize: true
+                  ipConfiguration:
+                    ipv4Enabled: {{ $public }}
+                    sslMode: ENCRYPTED_ONLY
+                    {{- if $network.privateNetwork }}
+                    privateNetwork: {{ $network.privateNetwork | quote }}
+                    {{- end }}
+                  backupConfiguration:
+                    enabled: {{ $backupEnabled }}
+                    {{- if $backupEnabled }}
+                    startTime: "03:00"
+                    {{- if eq $engine "postgresql" }}
+                    pointInTimeRecoveryEnabled: {{ $ha }}
+                    {{- else }}
+                    binaryLogEnabled: true
+                    {{- end }}
+                    backupRetentionSettings:
+                      retentionUnit: COUNT
+                      retainedBackups: {{ $backupDays }}
+                    {{- end }}
+                  userLabels:
+                    team: {{ $xr.spec.team | quote }}
+                    owner: {{ $ownerLabel | quote }}
+                    service: {{ $ns | quote }}
+                    managed-by: crossplane
+            ---
+            apiVersion: sql.gcp.m.upbound.io/v1beta1
+            kind: Database
+            metadata:
+              name: {{ printf "%s-db" $instanceName }}
+              namespace: {{ $ns }}
+              annotations:
+                {{ setResourceNameAnnotation "cloudsql-database" }}
+                crossplane.io/external-name: {{ $dbName }}
+              labels:
+                team: {{ $xr.spec.team | quote }}
+                backstage.io/kubernetes-id: {{ $k8sId | quote }}
+            spec:
+              providerConfigRef:
+                kind: ClusterProviderConfig
+                name: gcp-default
+              forProvider:
+                instanceSelector:
+                  matchControllerRef: true
+            ---
+            apiVersion: sql.gcp.m.upbound.io/v1beta1
+            kind: User
+            metadata:
+              name: {{ printf "%s-user" $instanceName }}
+              namespace: {{ $ns }}
+              annotations:
+                {{ setResourceNameAnnotation "cloudsql-user" }}
+                crossplane.io/external-name: appuser
+              labels:
+                team: {{ $xr.spec.team | quote }}
+                backstage.io/kubernetes-id: {{ $k8sId | quote }}
+            spec:
+              providerConfigRef:
+                kind: ClusterProviderConfig
+                name: gcp-default
+              forProvider:
+                instanceSelector:
+                  matchControllerRef: true
+                passwordSecretRef:
+                  name: {{ $pwdSecretName }}
+                  key: password
+            {{- if $obsHost }}
+            ---
+            apiVersion: kubernetes.m.crossplane.io/v1alpha1
+            kind: Object
+            metadata:
+              name: {{ $connSecretName }}
+              namespace: {{ $ns }}
+              annotations:
+                {{ setResourceNameAnnotation "db-connection-secret" }}
+              labels:
+                team: {{ $xr.spec.team | quote }}
+                backstage.io/kubernetes-id: {{ $k8sId | quote }}
+            spec:
+              providerConfigRef:
+                kind: ClusterProviderConfig
+                name: default
+              forProvider:
+                manifest:
+                  apiVersion: v1
+                  kind: Secret
+                  metadata:
+                    name: {{ $connSecretName }}
+                    namespace: {{ $ns }}
+                    labels:
+                      team: {{ $xr.spec.team | quote }}
+                      idp.rodevops.io/provider: "gcp-cloudsql"
+                      backstage.io/kubernetes-id: {{ $k8sId | quote }}
+                  type: Opaque
+                  stringData:
+                    DB_HOST: {{ $obsHost | quote }}
+                    DB_PORT: {{ printf "%v" $defaultPort | quote }}
+                    DB_NAME: {{ $dbName | quote }}
+                    DB_USER: "appuser"
+                    DB_PASSWORD: {{ $seedPwd | quote }}
+                    CLOUD_SQL_CONNECTION_NAME: {{ $obsConnName | quote }}
+                    DATABASE_URL: {{ printf "%s://appuser:%s@%s:%v/%s" $urlScheme $seedPwd $obsHost $defaultPort $dbName | quote }}
+            {{- end }}
+            ---
+            apiVersion: {{ $xr.apiVersion }}
+            kind: {{ $xr.kind }}
+            status:
+              instanceName: {{ $instanceName }}
+              provider: "gcp-cloudsql"
+              {{- if $obsConnName }}
+              endpoint: {{ $obsConnName | quote }}
+              {{- else if $obsHost }}
+              endpoint: {{ $obsHost | quote }}
+              {{- end }}
+              port: {{ $defaultPort }}
+              connectionSecretName: {{ $connSecretName }}
+    - step: auto-ready
+      functionRef:
+        name: function-auto-ready
