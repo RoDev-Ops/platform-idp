@@ -46,11 +46,92 @@ export const infraNotificationsPlugin = createBackendPlugin({
         httpRouter: coreServices.httpRouter,
         httpAuth: coreServices.httpAuth,
         logger: coreServices.logger,
+        config: coreServices.rootConfig,
         notifications: notificationService,
       },
-      async init({ httpRouter, httpAuth, logger, notifications }) {
+      async init({ httpRouter, httpAuth, logger, config, notifications }) {
         const router = express.Router();
         router.use(express.json());
+
+        router.get('/org-repos', async (req, res) => {
+          await httpAuth.credentials(req, {
+            allow: ['user'],
+          });
+
+          const requestedOwner = String(req.query.owner ?? '').trim();
+          const defaultOrg =
+            process.env.GITHUB_ORG?.trim() || 'Platform-Engineering-Project';
+          const owner = requestedOwner || defaultOrg;
+
+          if (!/^[a-zA-Z0-9][a-zA-Z0-9-]*$/.test(owner)) {
+            res.status(400).json({ error: 'Parâmetro owner inválido.' });
+            return;
+          }
+
+          const ghConfigs =
+            config.getOptionalConfigArray('integrations.github') ?? [];
+          const ghConfig =
+            ghConfigs.find(c => c.getOptionalString('host') === 'github.com') ??
+            ghConfigs[0];
+          const token =
+            ghConfig?.getOptionalString('token')?.trim() ||
+            process.env.GITHUB_TOKEN?.trim();
+
+          if (!token) {
+            res.status(503).json({
+              error:
+                'Integração GitHub sem token configurado no backend para listar repositórios da organização.',
+            });
+            return;
+          }
+
+          try {
+            const collected: unknown[] = [];
+            let nextUrl: string | null =
+              `https://api.github.com/orgs/${encodeURIComponent(owner)}/repos?per_page=100&sort=updated&type=all`;
+            let page = 0;
+
+            while (nextUrl && page < 5) {
+              page += 1;
+              const response: globalThis.Response = await fetch(nextUrl, {
+                headers: {
+                  Authorization: `Bearer ${token}`,
+                  Accept: 'application/vnd.github+json',
+                  'X-GitHub-Api-Version': '2022-11-28',
+                },
+              });
+
+              if (!response.ok) {
+                const detail = await response.text().catch(() => '');
+                logger.warn(
+                  `Falha ao listar repositórios da org ${owner} via backend (HTTP ${response.status}): ${detail.slice(0, 160)}`,
+                );
+                res.status(response.status).json({
+                  error: `Falha ao listar repositórios de ${owner} no GitHub (HTTP ${response.status}).`,
+                });
+                return;
+              }
+
+              const batch = (await response.json()) as unknown[];
+              if (Array.isArray(batch)) {
+                collected.push(...batch);
+              }
+
+              const linkHeader = response.headers.get('link');
+              const match = linkHeader?.match(/<([^>]+)>;\s*rel="next"/);
+              nextUrl = match ? match[1] : null;
+            }
+
+            res.status(200).json({ items: collected });
+          } catch (error) {
+            logger.error(
+              `Erro inesperado ao consultar repositórios de ${owner}: ${error instanceof Error ? error.message : String(error)}`,
+            );
+            res.status(502).json({
+              error: 'Erro ao consultar a API do GitHub pelo backend.',
+            });
+          }
+        });
 
         router.post('/pr-review', async (req, res) => {
           const credentials = await httpAuth.credentials(req, {

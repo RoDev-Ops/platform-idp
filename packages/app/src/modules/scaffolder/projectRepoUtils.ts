@@ -4,6 +4,9 @@ export interface GitHubRepoApiItem {
   id: number;
   name: string;
   full_name: string;
+  owner?: {
+    login?: string;
+  };
   description: string | null;
   private: boolean;
   archived?: boolean;
@@ -213,25 +216,57 @@ function parseNextLink(linkHeader: string | null): string | null {
   return null;
 }
 
-export async function fetchGitHubOrgRepos(params: {
-  owner: string;
-  token: string;
-  apiBaseUrl?: string;
-  maxPages?: number;
-  signal?: AbortSignal;
-}): Promise<GitHubRepoApiItem[]> {
-  const apiBase = (params.apiBaseUrl ?? 'https://api.github.com').replace(
-    /\/+$/,
-    '',
-  );
-  const maxPages = params.maxPages ?? 5;
-  const collected: GitHubRepoApiItem[] = [];
+export function buildCatalogFallbackRepos(
+  owner: string,
+  catalogEntities: Entity[],
+): GitHubRepoApiItem[] {
+  const ownerLower = owner.toLowerCase();
+  const seen = new Set<string>();
+  const repos: GitHubRepoApiItem[] = [];
+  let syntheticId = 1;
 
-  let nextUrl: string | null =
-    `${apiBase}/orgs/${encodeURIComponent(params.owner)}/repos?per_page=100&sort=updated&type=all`;
+  for (const entity of catalogEntities) {
+    const slug = entity.metadata.annotations?.['github.com/project-slug'];
+    if (!slug) {
+      continue;
+    }
+    const [slugOwner, slugRepo] = slug.split('/');
+    if (!slugOwner || !slugRepo || slugOwner.toLowerCase() !== ownerLower) {
+      continue;
+    }
+    const key = slugRepo.toLowerCase();
+    if (seen.has(key)) {
+      continue;
+    }
+    seen.add(key);
+
+    repos.push({
+      id: syntheticId++,
+      name: slugRepo,
+      full_name: `${slugOwner}/${slugRepo}`,
+      owner: { login: slugOwner },
+      description: entity.metadata.description ?? null,
+      private: true,
+      archived: false,
+      disabled: false,
+      topics: entity.metadata.tags ?? [],
+    });
+  }
+
+  return repos;
+}
+
+async function fetchPaginatedGitHubRepos(params: {
+  initialUrl: string;
+  token: string;
+  maxPages: number;
+  signal?: AbortSignal;
+}): Promise<{ ok: boolean; status: number; detail?: string; items: GitHubRepoApiItem[] }> {
+  const collected: GitHubRepoApiItem[] = [];
+  let nextUrl: string | null = params.initialUrl;
   let page = 0;
 
-  while (nextUrl && page < maxPages) {
+  while (nextUrl && page < params.maxPages) {
     page += 1;
     const response = await fetch(nextUrl, {
       headers: {
@@ -244,15 +279,73 @@ export async function fetchGitHubOrgRepos(params: {
 
     if (!response.ok) {
       const detail = await response.text().catch(() => '');
-      throw new Error(
-        `Falha ao listar repositórios de ${params.owner} no GitHub (HTTP ${response.status})${detail ? `: ${detail.slice(0, 160)}` : ''}`,
-      );
+      return {
+        ok: false,
+        status: response.status,
+        detail: detail.slice(0, 160),
+        items: collected,
+      };
     }
 
     const batch = (await response.json()) as GitHubRepoApiItem[];
-    collected.push(...batch);
+    if (Array.isArray(batch)) {
+      collected.push(...batch);
+    }
     nextUrl = parseNextLink(response.headers.get('link'));
   }
 
-  return collected;
+  return { ok: true, status: 200, items: collected };
+}
+
+export async function fetchGitHubOrgRepos(params: {
+  owner: string;
+  token: string;
+  apiBaseUrl?: string;
+  maxPages?: number;
+  signal?: AbortSignal;
+}): Promise<GitHubRepoApiItem[]> {
+  const apiBase = (params.apiBaseUrl ?? 'https://api.github.com').replace(
+    /\/+$/,
+    '',
+  );
+  const maxPages = params.maxPages ?? 5;
+  const ownerLower = params.owner.toLowerCase();
+
+  // Consulta tanto /user/repos (que retorna repos privados da org mesmo sem read:org
+  // ou com membership privada) quanto /orgs/{owner}/repos, mesclando sem duplicatas.
+  const [userResult, orgResult] = await Promise.all([
+    fetchPaginatedGitHubRepos({
+      initialUrl: `${apiBase}/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator,organization_member`,
+      token: params.token,
+      maxPages,
+      signal: params.signal,
+    }),
+    fetchPaginatedGitHubRepos({
+      initialUrl: `${apiBase}/orgs/${encodeURIComponent(params.owner)}/repos?per_page=100&sort=updated&type=all`,
+      token: params.token,
+      maxPages,
+      signal: params.signal,
+    }),
+  ]);
+
+  if (!userResult.ok && !orgResult.ok) {
+    const failed = orgResult.status !== 200 ? orgResult : userResult;
+    throw new Error(
+      `Falha ao listar repositórios de ${params.owner} no GitHub (HTTP ${failed.status})${failed.detail ? `: ${failed.detail}` : ''}`,
+    );
+  }
+
+  const byFullName = new Map<string, GitHubRepoApiItem>();
+  for (const repo of userResult.items) {
+    const repoOwner =
+      repo.owner?.login ?? repo.full_name.split('/')[0] ?? '';
+    if (repoOwner.toLowerCase() === ownerLower) {
+      byFullName.set(repo.full_name.toLowerCase(), repo);
+    }
+  }
+  for (const repo of orgResult.items) {
+    byFullName.set(repo.full_name.toLowerCase(), repo);
+  }
+
+  return Array.from(byFullName.values());
 }

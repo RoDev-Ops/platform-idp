@@ -7,8 +7,10 @@ import {
 } from './ServiceRepoField';
 import {
   GitHubRepoApiItem,
+  buildCatalogFallbackRepos,
   buildProjectRepoOptions,
   clearVerifiedReposCache,
+  fetchGitHubOrgRepos,
   formatProjectRepoUrl,
   matchesRepoQuery,
   parseProjectRepoUrl,
@@ -185,6 +187,68 @@ describe('ProjectRepoPicker helpers & validation', () => {
         'github.com?owner=Platform-Engineering-Project&repo=go-test-api',
       ),
     ).toEqual([]);
+  });
+
+  it('merges /user/repos and /orgs/{org}/repos and deduplicates when /orgs returns empty', async () => {
+    const originalFetch = global.fetch;
+    global.fetch = jest.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/user/repos')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: new Headers(),
+          json: async () => [
+            {
+              id: 10,
+              name: 'go-test-api',
+              full_name: 'Platform-Engineering-Project/go-test-api',
+              owner: { login: 'Platform-Engineering-Project' },
+              description: 'Private org repo',
+              private: true,
+              permissions: { push: true },
+            },
+            {
+              id: 11,
+              name: 'personal-repo',
+              full_name: 'RoDev-Ops/personal-repo',
+              owner: { login: 'RoDev-Ops' },
+              description: 'Personal repo (must be filtered out)',
+              private: true,
+              permissions: { push: true },
+            },
+          ],
+        } as Response;
+      }
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        json: async () => [],
+      } as Response;
+    }) as typeof fetch;
+
+    try {
+      const repos = await fetchGitHubOrgRepos({
+        owner: 'Platform-Engineering-Project',
+        token: 'fake-token',
+      });
+      expect(repos.map(r => r.name)).toEqual(['go-test-api']);
+    } finally {
+      global.fetch = originalFetch;
+    }
+  });
+
+  it('builds fallback repository list from catalog Component entities', () => {
+    const fallback = buildCatalogFallbackRepos(
+      'Platform-Engineering-Project',
+      sampleCatalogEntities,
+    );
+    expect(fallback).toHaveLength(1);
+    expect(fallback[0].name).toBe('go-test-api');
+    expect(fallback[0].full_name).toBe(
+      'Platform-Engineering-Project/go-test-api',
+    );
   });
 });
 

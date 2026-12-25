@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Box,
   Chip,
@@ -15,7 +15,11 @@ import Autocomplete from '@material-ui/lab/Autocomplete';
 import RefreshIcon from '@material-ui/icons/Refresh';
 import LockOutlinedIcon from '@material-ui/icons/LockOutlined';
 import PublicIcon from '@material-ui/icons/Public';
-import { useApi } from '@backstage/core-plugin-api';
+import {
+  discoveryApiRef,
+  fetchApiRef,
+  useApi,
+} from '@backstage/core-plugin-api';
 import { scmAuthApiRef } from '@backstage/integration-react';
 import { catalogApiRef } from '@backstage/plugin-catalog-react';
 import {
@@ -27,7 +31,9 @@ import { createFormField } from '@backstage/plugin-scaffolder-react/alpha';
 import {
   DEFAULT_EXCLUDED_REPOS,
   DEFAULT_EXCLUDED_TOPICS,
+  GitHubRepoApiItem,
   ProjectRepoOption,
+  buildCatalogFallbackRepos,
   buildProjectRepoOptions,
   fetchGitHubOrgRepos,
   formatProjectRepoUrl,
@@ -240,6 +246,8 @@ export const ProjectRepoPickerComponent = (
   const classes = useStyles();
   const scmAuthApi = useApi(scmAuthApiRef);
   const catalogApi = useApi(catalogApiRef);
+  const discoveryApi = useApi(discoveryApiRef);
+  const fetchApi = useApi(fetchApiRef);
   const { setSecrets } = useTemplateSecrets();
 
   const uiOptions = uiSchema?.['ui:options'];
@@ -268,52 +276,121 @@ export const ProjectRepoPickerComponent = (
   const [options, setOptions] = useState<ProjectRepoOption[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [fallbackNotice, setFallbackNotice] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
+  const hasOAuthTokenRef = useRef(false);
 
   const loadRepositories = useCallback(
     async (signal?: AbortSignal) => {
       setLoading(true);
       setLoadError(null);
+      setFallbackNotice(null);
 
       try {
-        const { token } = await scmAuthApi.getCredentials({
-          url: `https://${host}`,
-          additionalScope: {
-            repoWrite: true,
-            customScopes: additionalScopes,
-          },
-        });
+        const catalogPromise = catalogApi
+          .getEntities({
+            filter: { kind: 'Component' },
+            fields: [
+              'metadata.name',
+              'metadata.title',
+              'metadata.description',
+              'metadata.tags',
+              'metadata.annotations',
+              'spec.type',
+            ],
+          })
+          .catch(() => ({ items: [] }));
 
-        if (secretsKey) {
-          setSecrets({ [secretsKey]: token });
+        let githubRepos: GitHubRepoApiItem[] = [];
+        let oauthError: string | null = null;
+
+        try {
+          const { token } = await scmAuthApi.getCredentials({
+            url: `https://${host}`,
+            additionalScope: {
+              repoWrite: true,
+              customScopes: additionalScopes,
+            },
+          });
+
+          if (secretsKey) {
+            setSecrets({ [secretsKey]: token });
+          }
+          hasOAuthTokenRef.current = Boolean(token);
+
+          githubRepos = await fetchGitHubOrgRepos({ owner, token, signal });
+        } catch (err) {
+          if (signal?.aborted) {
+            return;
+          }
+          oauthError =
+            err instanceof Error
+              ? err.message
+              : 'Falha ao autenticar com o GitHub.';
         }
 
-        const [githubRepos, catalogResponse] = await Promise.all([
-          fetchGitHubOrgRepos({ owner, token, signal }),
-          catalogApi
-            .getEntities({
-              filter: { kind: 'Component' },
-              fields: [
-                'metadata.name',
-                'metadata.title',
-                'metadata.annotations',
-                'spec.type',
-              ],
-            })
-            .catch(() => ({ items: [] })),
-        ]);
+        const catalogResponse = await catalogPromise;
 
         if (signal?.aborted) {
           return;
         }
 
-        const built = buildProjectRepoOptions({
+        let built = buildProjectRepoOptions({
           repos: githubRepos,
           catalogEntities: catalogResponse.items,
           excludedRepos,
           excludedTopics,
           onlyCatalogComponents,
         });
+
+        // Se o token OAuth do usuário não retornou repositórios privados da org
+        // (ex.: OAuth App ainda sem aprovação na org), consulta via backend da plataforma
+        // e, em último caso, via Components já importados no catálogo.
+        if (built.length === 0) {
+          let backendRepos: GitHubRepoApiItem[] = [];
+          try {
+            const baseUrl = await discoveryApi.getBaseUrl('infra-notifications');
+            const backendResp = await fetchApi.fetch(
+              `${baseUrl}/org-repos?owner=${encodeURIComponent(owner)}`,
+              { signal },
+            );
+            if (backendResp.ok) {
+              const payload = (await backendResp.json()) as {
+                items?: GitHubRepoApiItem[];
+              };
+              backendRepos = Array.isArray(payload.items) ? payload.items : [];
+            }
+          } catch {
+            // Ignora erro do fallback de backend e tenta catálogo
+          }
+
+          if (signal?.aborted) {
+            return;
+          }
+
+          const fallbackSource =
+            backendRepos.length > 0
+              ? backendRepos
+              : buildCatalogFallbackRepos(owner, catalogResponse.items);
+
+          built = buildProjectRepoOptions({
+            repos: fallbackSource,
+            catalogEntities: catalogResponse.items,
+            excludedRepos,
+            excludedTopics,
+            onlyCatalogComponents,
+          });
+
+          if (built.length > 0) {
+            setFallbackNotice(
+              oauthError
+                ? `Lista carregada pela integração da plataforma (${oauthError}).`
+                : `Lista carregada via integração da org ${owner}. Se a abertura do PR falhar por permissão, autorize o OAuth App nas configurações da organização no GitHub.`,
+            );
+          } else if (oauthError) {
+            setLoadError(oauthError);
+          }
+        }
 
         setVerifiedRepos(
           host,
@@ -340,6 +417,8 @@ export const ProjectRepoPickerComponent = (
     [
       scmAuthApi,
       catalogApi,
+      discoveryApi,
+      fetchApi,
       setSecrets,
       host,
       owner,
@@ -420,6 +499,25 @@ export const ProjectRepoPickerComponent = (
             return;
           }
           onChange(formatProjectRepoUrl(host, owner, newValue.name));
+          if (secretsKey && !hasOAuthTokenRef.current) {
+            scmAuthApi
+              .getCredentials({
+                url: `https://${host}`,
+                additionalScope: {
+                  repoWrite: true,
+                  customScopes: additionalScopes,
+                },
+              })
+              .then(({ token }) => {
+                if (token) {
+                  setSecrets({ [secretsKey]: token });
+                  hasOAuthTokenRef.current = true;
+                }
+              })
+              .catch(() => {
+                // O usuário ainda pode autorizar clicando no botão de recarregar
+              });
+          }
         }}
         renderOption={option => (
           <Box className={classes.optionRoot}>
@@ -495,6 +593,11 @@ export const ProjectRepoPickerComponent = (
         )}
       />
       <FormHelperText>{helperText}</FormHelperText>
+      {fallbackNotice && !loadError && (
+        <FormHelperText style={{ marginTop: 2, color: '#93c5fd' }}>
+          {fallbackNotice}
+        </FormHelperText>
+      )}
       {selectedOption && (
         <FormHelperText style={{ marginTop: 2 }}>
           Namespace Kubernetes automático:{' '}
