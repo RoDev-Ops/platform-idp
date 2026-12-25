@@ -6,6 +6,7 @@ import {
   FormControl,
   FormHelperText,
   IconButton,
+  Link,
   TextField,
   Tooltip,
   Typography,
@@ -594,9 +595,38 @@ export const ProjectRepoPickerComponent = (
       />
       <FormHelperText>{helperText}</FormHelperText>
       {fallbackNotice && !loadError && (
-        <FormHelperText style={{ marginTop: 2, color: '#93c5fd' }}>
-          {fallbackNotice}
-        </FormHelperText>
+        <Box
+          mt={1}
+          p={1.25}
+          borderRadius={4}
+          style={{
+            backgroundColor: 'rgba(245, 158, 11, 0.12)',
+            border: '1px solid rgba(245, 158, 11, 0.45)',
+          }}
+        >
+          <Typography variant="caption" style={{ color: '#fcd34d', display: 'block' }}>
+            <strong>Atenção (OAuth GitHub na org {owner}):</strong> {fallbackNotice}{' '}
+            Para evitar erro <code>404 Not Found</code> ao abrir o Pull Request em repositórios privados, autorize o OAuth App em{' '}
+            <Link
+              href={`https://github.com/organizations/${owner}/settings/oauth_application_policy`}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{ color: '#93c5fd', textDecoration: 'underline' }}
+            >
+              OAuth App access restrictions ({owner})
+            </Link>{' '}
+            ou clique em <strong>Grant</strong> em{' '}
+            <Link
+              href="https://github.com/settings/applications"
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{ color: '#93c5fd', textDecoration: 'underline' }}
+            >
+              GitHub Authorized OAuth Apps
+            </Link>
+            .
+          </Typography>
+        </Box>
       )}
       {selectedOption && (
         <FormHelperText style={{ marginTop: 2 }}>
