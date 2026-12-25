@@ -94,22 +94,32 @@ Dev no Backstage (OAuth GitHub restrito à org)
 │   └── deny-open-db-security-group/
 ├── k8s/
 │   ├── backstage-reader.yaml               # ServiceAccount/RBAC somente-leitura para o Backstage
+│   ├── backstage/                          # Deploy de produção do Backstage (Deployment, Service, Ingress, Postgres opcional, secret.example)
 │   ├── argocd/
-│   │   ├── project-idp-infra.yaml          # AppProject restrito (apenas idp.rodevops.io/*)
+│   │   ├── project-idp-infra.yaml          # AppProject restrito para repos de devs (apenas idp.rodevops.io/*; bloqueia idp-network)
+│   │   ├── project-idp-platform.yaml       # AppProject exclusivo do control plane da plataforma
+│   │   ├── platform-app-of-apps.yaml       # GitOps App-of-Apps da plataforma (policies, Crossplane APIs, Landing Zones)
 │   │   └── applicationset-infra.yaml       # ApplicationSet multi-repo (scmProvider + git)
 │   ├── floci/
-│   │   └── floci.yaml                      # Floci S3+RDS (+ DinD :4566 / 30566) + Floci UI (:4500 / 30500)
+│   │   └── floci.yaml                      # Floci S3+RDS+EC2 (+ DinD :4566 / 30566) + Floci UI (:4500 / 30500)
 │   └── gcp-emulator/
 │       ├── app.py                          # Emulador Cloud SQL Admin API v1beta4 + Console Web UI
 │       ├── Dockerfile
 │       └── gcp-emulator.yaml               # Deployment + Service NodePort 30510 (namespace gcp-emulator)
+├── docs/                                   # TechDocs oficial da plataforma (Arquitetura, 4 ADRs e 3 Runbooks)
+├── mkdocs.yml                              # Configuração TechDocs (techdocs-core)
+├── Makefile                                # Atalhos padronizados (bootstrap-local/cloud, verify, policies, dev, test, build-prod)
 ├── scripts/
+│   ├── bootstrap-cluster.sh                # Bootstrap idempotente completo (--mode local | --mode cloud)
+│   ├── verify-cluster.sh                   # Smoke checks de saúde e governança da plataforma (22 verificações)
+│   ├── start-dev.sh                        # Wrapper de desenvolvimento (carrega .env + scripts/k8s-env.sh)
 │   ├── k8s-env.sh                          # Exporta K8S_URL e K8S_SA_TOKEN para o Backstage
 │   ├── argocd-github-auth.sh               # Cria Secrets GitHub do Argo CD a partir do .env
 │   └── crossplane-cloud-auth.sh            # Configura credenciais reais AWS/GCP fora do Git
 ├── catalog/
 │   ├── logs-app.yaml                       # Exemplo local de Resource no catálogo
-│   └── platform-admins.yaml                # Grupo group:default/platform-admins (notificações de PRs de infra)
+│   └── platform-admins.yaml                # Grupo group:default/platform-admins (RBAC + notificações de PRs)
+├── catalog-info.yaml                       # Entidade oficial platform-idp com TechDocs habilitado
 └── .github/workflows/pr-guard.yml          # Workflow do validation-bot (RoDev-Ops/validator-bot@v1)
 ```
 
@@ -346,7 +356,23 @@ Para evitar que desenvolvedores precisem conhecer IDs de VPC, subnets ou Securit
 
 ## Evoluindo a Plataforma para Novos Recursos
 
-Para adicionar um novo recurso de infraestrutura (ex.: `PostgresDatabase`, `RedisCache`, `SqsQueue`):
-1. Crie o XRD + Composition no API group **`idp.rodevops.io/v1alpha1`** (`scope: Namespaced`).
-2. Crie o Software Template em `idp-templates/templates/<recurso>/` usando `ui:field: ProjectRepoPicker` (dropdown pesquisável restrita a projetos reais) e gravando o XR em `crossplane/resources/<namespace>/<tipo>/<nome>/` e o `Resource` em `catalog/resources/<namespace>/<nome>/catalog-info.yaml` (com `idp.rodevops.io/xr-path` e `idp.rodevops.io/catalog-path`).
-3. **Nenhuma mudança é necessária** no Argo CD (`ApplicationSet` + `AppProject`) nem na tela **Infraestrutura** (`/infra`): ambos descobrem, agrupam por tipo, sincronizam e suportam exclusão GitOps automaticamente.
+Para adicionar um novo recurso de infraestrutura (ex.: `RedisCache`, `SqsQueue`):
+1. Crie o XRD + Composition no API group **`idp.rodevops.io/v1alpha1`** (`scope: Namespaced`) e inclua eventuais novos CRDs cloud em `crossplane/cloud/mrap-idp.yaml`.
+2. Crie o Software Template em `idp-templates/templates/<recurso>/` usando `ui:field: ProjectRepoPicker` (dropdown pesquisável restrita a projetos reais), seletor de ambiente (`dev` | `staging` | `prod` → namespace `{serviço}-{ambiente}`) e gravando o XR em `crossplane/resources/<namespace>/<tipo>/<nome>/` e o `Resource` em `catalog/resources/<namespace>/<nome>/catalog-info.yaml` (com `idp.rodevops.io/environment`, `idp.rodevops.io/xr-path` e `idp.rodevops.io/catalog-path`).
+3. **Nenhuma mudança é necessária** no Argo CD (`ApplicationSet` + `AppProject`) nem na tela **Infraestrutura** (`/infra`): ambos descobrem, agrupam por tipo, filtram por ambiente, sincronizam e suportam exclusão GitOps com RBAC automaticamente.
+
+---
+
+## Prontidão para Produção (Bootstrap, Multi-Ambiente, RBAC, TechDocs & Deploy)
+
+- **Bootstrap reproduzível:** execute `yarn bootstrap:local` (ou `bash scripts/bootstrap-cluster.sh --mode local`) no Kind, ou `--mode cloud` em EKS/GKE (sem emuladores locais). Valide a saúde completa com `yarn verify:cluster`.
+- **Fluxo multi-ambiente (`dev` / `staging` / `prod`):** templates de infra derivam o namespace `{serviço}-{ambiente}`; recursos em `*-prod` acionam automaticamente as policies Kyverno de produção e o check Shift-Left `RelationalDatabase` do `validation-bot`. A tela `/infra` exibe badges (`PROD`/`STAGING`/`DEV`) e filtro por ambiente.
+- **RBAC por time (`packages/backend/src/plugins/idpPermissionPolicy.ts`):** substitui `allow-all-policy` — `group:default/platform-admins` tem acesso total; desenvolvedores só podem excluir entidades não-`Component` do catálogo sob seu ownership (`isEntityOwner`), não podem apagar `Location`s globais e só conseguem abrir PR de exclusão em `/infra` para recursos do próprio time/owner.
+- **Exclusão de Componentes exclusiva para Admins (`component-admin` + `packages/app/src/modules/component-admin/`):** exibe um card de administração na página de cada `kind: Component` **somente** para membros de `group:default/platform-admins` (validado server-side com `HTTP 403` para não-admins), protegendo componentes core (`platform-idp`, `idp-templates`), alertando sobre recursos de infra vinculados, suportando 3 modos (*apagar `catalog-info.yaml` no GitHub*, *excluir repositório no GitHub* ou *apenas catálogo*) e registrando auditoria via notificação.
+- **TechDocs, ADRs e Runbooks:** a própria plataforma (`catalog-info.yaml` + `mkdocs.yml` + `docs/`) e todos os 4 templates de linguagem já incluem TechDocs nativo acessível em `/docs`.
+- **Deploy containerizado de produção (`app-config.production.yaml` + `k8s/backstage/`):** sem `guest` e sem `embedded-postgres`, usando GitHub OAuth produção, PostgreSQL externo, ServiceAccount in-cluster (`backstage-reader`) e imagem Docker multi-stage não-root:
+  ```bash
+  yarn tsc && yarn build:backend
+  yarn build-image
+  kubectl apply -f k8s/backstage/deployment.yaml -f k8s/backstage/service.yaml -f k8s/backstage/ingress.yaml
+  ```

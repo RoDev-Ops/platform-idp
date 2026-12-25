@@ -6,8 +6,10 @@ import {
 import {
   deleteInfraResourceFromGitHub,
   notifyInfraDeletionPr,
+  removeResourceDocBlock,
 } from './githubDelete';
 import {
+  canManageInfraResource,
   getTypeMeta,
   groupResourcesByType,
   parseGitSource,
@@ -106,6 +108,69 @@ describe('resourceUtils', () => {
     ]);
     expect(groups[1].items.map(i => i.name)).toEqual(['a-bucket', 'b-bucket']);
     expect(getTypeMeta('kafka-topic').label).toBe('Kafka Topic');
+  });
+
+  it('resolves environment from explicit annotation or namespace suffix', () => {
+    const explicitProd = toInfraResourceInfo(
+      makeResource('orders-api-prod-main', 'postgres-database', {
+        'idp.rodevops.io/environment': 'prod',
+        'backstage.io/kubernetes-namespace': 'orders-api-prod',
+      }),
+    );
+    const inferredStaging = toInfraResourceInfo(
+      makeResource('orders-api-staging-bucket', 's3-bucket', {
+        'backstage.io/kubernetes-namespace': 'orders-api-staging',
+      }),
+    );
+    const inferredDev = toInfraResourceInfo(
+      makeResource('orders-api-dev-bucket', 's3-bucket', {
+        'backstage.io/kubernetes-namespace': 'orders-api-dev',
+      }),
+    );
+    const legacyUnassigned = toInfraResourceInfo(
+      makeResource('legacy-bucket', 's3-bucket', {
+        'backstage.io/kubernetes-namespace': 'legacy-app',
+      }),
+    );
+
+    expect(explicitProd.environment).toBe('prod');
+    expect(inferredStaging.environment).toBe('staging');
+    expect(inferredDev.environment).toBe('dev');
+    expect(legacyUnassigned.environment).toBeUndefined();
+  });
+
+  it('enforces team RBAC ownership rules in canManageInfraResource', () => {
+    const paymentsDb = { owner: 'group:default/pagamentos' };
+    const personalBucket = { owner: 'user:default/alice' };
+
+    // Platform Admin can manage any team's resource
+    expect(
+      canManageInfraResource(paymentsDb, [
+        'user:default/rodev-ops',
+        'group:default/platform-admins',
+      ]).allowed,
+    ).toBe(true);
+
+    // Team member can manage their own team's resource
+    expect(
+      canManageInfraResource(paymentsDb, [
+        'user:default/alice',
+        'group:default/pagamentos',
+      ]).allowed,
+    ).toBe(true);
+
+    // Direct user owner can manage their own resource
+    expect(
+      canManageInfraResource(personalBucket, ['user:default/alice']).allowed,
+    ).toBe(true);
+
+    // Developer from another team is blocked with a clear reason
+    const denied = canManageInfraResource(paymentsDb, [
+      'user:default/bob',
+      'group:default/checkout',
+    ]);
+    expect(denied.allowed).toBe(false);
+    expect(denied.reason).toContain('pagamentos');
   });
 });
 
@@ -265,5 +330,27 @@ describe('deleteInfraResourceFromGitHub', () => {
         fetchFn,
       }),
     ).rejects.toThrow(/Nenhum dos arquivos do recurso foi encontrado/);
+  });
+
+  it('removes only the target resource block from TechDocs docs/infrastructure.md', () => {
+    const md = [
+      '# Infraestrutura Alocada',
+      '',
+      '---',
+      '',
+      '<!-- idp-resource:start:storage-bucket:orders-dev-uploads -->',
+      '### Storage Bucket: `orders-dev-uploads`',
+      '<!-- idp-resource:end:storage-bucket:orders-dev-uploads -->',
+      '',
+      '<!-- idp-resource:start:relational-database:orders-dev-main -->',
+      '### Relational Database: `orders-dev-main`',
+      '<!-- idp-resource:end:relational-database:orders-dev-main -->',
+      '',
+    ].join('\n');
+
+    const res = removeResourceDocBlock(md, 'db-orders-dev-main');
+    expect(res.removed).toBe(true);
+    expect(res.content).toContain('orders-dev-uploads');
+    expect(res.content).not.toContain('orders-dev-main');
   });
 });

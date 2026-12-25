@@ -1,0 +1,39 @@
+# AppProject exclusivo do time de Plataforma (control plane GitOps).
+# Separado do `idp-infra` (usado pelos repositórios dos desenvolvedores) para aplicar
+# privilégio mínimo: somente o repositório oficial da plataforma pode sincronizar
+# XRDs, Compositions, Policies Kyverno, Landing Zones e configurações do Argo CD.
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: idp-platform
+  namespace: argocd
+spec:
+  description: Control plane da Internal Developer Platform (Crossplane XRDs/Compositions, Kyverno, Landing Zones e Argo CD).
+  sourceRepos:
+    - 'https://github.com/RoDev-Ops/platform-idp.git'
+    - 'https://github.com/RoDev-Ops/platform-idp'
+  destinations:
+    - namespace: '*'
+      server: https://kubernetes.default.svc
+  clusterResourceWhitelist:
+    - group: 'apiextensions.crossplane.io'
+      kind: '*'
+    - group: 'policies.kyverno.io'
+      kind: 'ValidatingPolicy'
+    - group: 'rbac.authorization.k8s.io'
+      kind: 'ClusterRole'
+    - group: 'rbac.authorization.k8s.io'
+      kind: 'ClusterRoleBinding'
+    - group: ''
+      kind: 'Namespace'
+  namespaceResourceWhitelist:
+    - group: 'idp.rodevops.io'
+      kind: 'NetworkLandingZone'
+    - group: 'argoproj.io'
+      kind: '*'
+    - group: ''
+      kind: '*'
+    - group: 'apps'
+      kind: '*'
+    - group: 'networking.k8s.io'
+      kind: '*'

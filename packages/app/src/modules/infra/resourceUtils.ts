@@ -26,6 +26,7 @@ export interface InfraResourceInfo {
   owner: string;
   system?: string;
   namespace?: string;
+  environment?: 'dev' | 'staging' | 'prod' | string;
   kubernetesId?: string;
   region?: string;
   team?: string;
@@ -191,6 +192,24 @@ export function parseGitSource(entity: Entity): GitSourceInfo | null {
   };
 }
 
+export function inferEnvironment(
+  annotations: Record<string, string>,
+  namespace?: string,
+): string | undefined {
+  const explicit = annotations['idp.rodevops.io/environment']?.trim().toLowerCase();
+  if (explicit) {
+    return explicit;
+  }
+  if (!namespace) {
+    return undefined;
+  }
+  const ns = namespace.trim().toLowerCase();
+  if (ns.endsWith('-prod') || ns === 'prod') return 'prod';
+  if (ns.endsWith('-staging') || ns === 'staging') return 'staging';
+  if (ns.endsWith('-dev') || ns === 'dev') return 'dev';
+  return undefined;
+}
+
 export function toInfraResourceInfo(entity: Entity): InfraResourceInfo {
   const annotations = entity.metadata.annotations ?? {};
   const spec = (entity.spec ?? {}) as Record<string, unknown>;
@@ -205,6 +224,7 @@ export function toInfraResourceInfo(entity: Entity): InfraResourceInfo {
     : [];
 
   const consumers = [...new Set([...relationConsumers, ...specConsumers])];
+  const namespace = annotations['backstage.io/kubernetes-namespace'];
   const region =
     annotations['idp.rodevops.io/region'] ||
     tags.find(t => AWS_REGION_REGEX.test(t));
@@ -218,7 +238,8 @@ export function toInfraResourceInfo(entity: Entity): InfraResourceInfo {
     type: typeof spec.type === 'string' && spec.type ? spec.type : 'outros',
     owner: typeof spec.owner === 'string' ? spec.owner : '',
     system: typeof spec.system === 'string' ? spec.system : undefined,
-    namespace: annotations['backstage.io/kubernetes-namespace'],
+    namespace,
+    environment: inferEnvironment(annotations, namespace),
     kubernetesId: annotations['backstage.io/kubernetes-id'],
     region,
     team: annotations['idp.rodevops.io/team'],
@@ -245,4 +266,58 @@ export function groupResourcesByType(
       items: [...items].sort((a, b) => a.title.localeCompare(b.title)),
     }))
     .sort((a, b) => a.label.localeCompare(b.label));
+}
+
+export const DEFAULT_ADMIN_GROUP_REFS = ['group:default/platform-admins'];
+
+function normalizeEntityRef(rawRef: string, defaultKind: string): string {
+  const trimmed = rawRef.trim().toLowerCase();
+  if (!trimmed) return '';
+  if (trimmed.includes(':')) {
+    const [kind, rest] = trimmed.split(':', 2);
+    return rest.includes('/') ? `${kind}:${rest}` : `${kind}:default/${rest}`;
+  }
+  return trimmed.includes('/')
+    ? `${defaultKind}:${trimmed}`
+    : `${defaultKind}:default/${trimmed}`;
+}
+
+export function canManageInfraResource(
+  resource: Pick<InfraResourceInfo, 'owner'>,
+  ownershipEntityRefs: readonly string[],
+  adminRefs: readonly string[] = DEFAULT_ADMIN_GROUP_REFS,
+): { allowed: boolean; reason?: string } {
+  if (ownershipEntityRefs.length === 0) {
+    return { allowed: true };
+  }
+
+  const normalizedClaims = new Set(
+    ownershipEntityRefs
+      .map(ref => normalizeEntityRef(ref, 'group'))
+      .filter(Boolean),
+  );
+
+  for (const adminRef of adminRefs) {
+    if (normalizedClaims.has(normalizeEntityRef(adminRef, 'group'))) {
+      return { allowed: true };
+    }
+  }
+
+  if (!resource.owner) {
+    return {
+      allowed: false,
+      reason:
+        'Recurso sem owner definido — apenas Platform Admins podem solicitar a exclusão.',
+    };
+  }
+
+  const normalizedOwner = normalizeEntityRef(resource.owner, 'group');
+  if (normalizedClaims.has(normalizedOwner)) {
+    return { allowed: true };
+  }
+
+  return {
+    allowed: false,
+    reason: `Restrito ao owner (${resource.owner}) ou a Platform Admins (RBAC por time).`,
+  };
 }

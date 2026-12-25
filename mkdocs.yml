@@ -1,0 +1,18 @@
+site_name: Internal Developer Platform (IdP)
+site_description: >-
+  Documentação oficial, ADRs e Runbooks da Internal Developer Platform
+  (Backstage + Argo CD + Crossplane v2 + Kyverno 1.20).
+nav:
+  - Visão Geral: index.md
+  - Arquitetura: architecture/overview.md
+  - Decisões Arquiteturais (ADRs):
+      - ADR-001 Crossplane v2 & MRAP: adrs/001-crossplane-v2-namespaced-and-mrap.md
+      - ADR-002 Argo CD Multi-Repo: adrs/002-argocd-multi-repo-applicationset.md
+      - ADR-003 Rede Landing Zone & EnvironmentConfig: adrs/003-network-landing-zone-environment-config.md
+      - ADR-004 Ciclo PR-Only & RBAC por Time: adrs/004-gitops-pr-only-lifecycle-and-rbac.md
+  - Runbooks Operacionais:
+      - Bootstrap & Emuladores Locais: runbooks/bootstrap-and-local-emulators.md
+      - Migração para AWS e GCP Reais: runbooks/switch-to-real-aws-gcp.md
+      - Troubleshooting: runbooks/troubleshooting.md
+plugins:
+  - techdocs-core

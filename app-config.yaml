@@ -238,6 +238,12 @@ catalog:
       rules:
         - allow: [Group]
 
+    # Componente e TechDocs oficiais da própria plataforma (ADRs e Runbooks)
+    - type: file
+      target: ../../catalog-info.yaml
+      rules:
+        - allow: [Component]
+
     # Recursos locais do IdP (XR de exemplo)
     - type: file
       target: ../../catalog/logs-app.yaml

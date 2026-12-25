@@ -1,0 +1,102 @@
+# GitOps App-of-Apps da Plataforma (opcional para clusters persistentes EKS/GKE/Kind).
+# Sincroniza automaticamente a partir do repositório da plataforma (`RoDev-Ops/platform-idp`):
+#   1. Guardrails Kyverno 1.20 (`policies/`)
+#   2. APIs e Compositions Crossplane (`crossplane/storage-bucket/`, `crossplane/relational-database/`)
+#   3. Landing Zone de Rede e EnvironmentConfigs (`crossplane/network/`)
+#
+# Para ativar em um cluster já com os providers Crossplane instalados:
+#   kubectl apply -f k8s/argocd/project-idp-platform.yaml
+#   kubectl apply -f k8s/argocd/platform-app-of-apps.yaml
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: idp-platform-policies
+  namespace: argocd
+  labels:
+    idp.rodevops.io/managed-by: platform-app-of-apps
+    idp.rodevops.io/layer: governance
+spec:
+  project: idp-platform
+  source:
+    repoURL: https://github.com/RoDev-Ops/platform-idp.git
+    targetRevision: main
+    path: policies
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: kyverno
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: idp-platform-crossplane-apis
+  namespace: argocd
+  labels:
+    idp.rodevops.io/managed-by: platform-app-of-apps
+    idp.rodevops.io/layer: crossplane-apis
+spec:
+  project: idp-platform
+  source:
+    repoURL: https://github.com/RoDev-Ops/platform-idp.git
+    targetRevision: main
+    path: crossplane/relational-database
+    directory:
+      exclude: 'examples/*'
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: crossplane-system
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: idp-platform-crossplane-storage
+  namespace: argocd
+  labels:
+    idp.rodevops.io/managed-by: platform-app-of-apps
+    idp.rodevops.io/layer: crossplane-apis
+spec:
+  project: idp-platform
+  source:
+    repoURL: https://github.com/RoDev-Ops/platform-idp.git
+    targetRevision: main
+    path: crossplane/storage-bucket
+    directory:
+      exclude: '{xr-example.yaml,provider-config-kubernetes.yaml}'
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: crossplane-system
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: idp-platform-network-landing-zone
+  namespace: argocd
+  labels:
+    idp.rodevops.io/managed-by: platform-app-of-apps
+    idp.rodevops.io/layer: network
+spec:
+  project: idp-platform
+  source:
+    repoURL: https://github.com/RoDev-Ops/platform-idp.git
+    targetRevision: main
+    path: crossplane/network
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: idp-network
+  syncPolicy:
+    automated:
+      prune: false
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true

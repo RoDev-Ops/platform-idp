@@ -50,11 +50,15 @@ RUN tar xzf skeleton.tar.gz && rm skeleton.tar.gz
 RUN --mount=type=cache,target=/home/node/.cache/yarn,sharing=locked,uid=1000,gid=1000 \
     yarn workspaces focus --all --production && rm -rf "$(yarn cache clean)"
 
-# This will include the examples, if you don't need these simply remove this line
-COPY --chown=node:node examples ./examples
+# Entidades e TechDocs da plataforma (sem arquivos de exemplo)
+COPY --chown=node:node catalog ./catalog
+COPY --chown=node:node catalog-info.yaml mkdocs.yml ./
+COPY --chown=node:node docs ./docs
 
 # Then copy the rest of the backend bundle, along with any other files we might want.
 COPY --chown=node:node packages/backend/dist/bundle.tar.gz app-config*.yaml ./
 RUN tar xzf bundle.tar.gz && rm bundle.tar.gz
+
+EXPOSE 7007
 
 CMD ["node", "packages/backend", "--config", "app-config.yaml", "--config", "app-config.production.yaml"]

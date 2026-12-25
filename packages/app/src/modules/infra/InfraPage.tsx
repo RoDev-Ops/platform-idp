@@ -49,7 +49,7 @@ import {
   Progress,
   WarningPanel,
 } from '@backstage/core-components';
-import { useApi } from '@backstage/core-plugin-api';
+import { identityApiRef, useApi } from '@backstage/core-plugin-api';
 import {
   EntityRefLink,
   EntityRefLinks,
@@ -59,6 +59,7 @@ import { DeleteResourceDialog } from './DeleteResourceDialog';
 import { DeleteResourceResult } from './githubDelete';
 import {
   InfraResourceInfo,
+  canManageInfraResource,
   groupResourcesByType,
   toInfraResourceInfo,
 } from './resourceUtils';
@@ -183,12 +184,15 @@ interface DeletionBannerState {
 export const InfraPage = () => {
   const classes = useStyles();
   const catalogApi = useApi(catalogApiRef);
+  const identityApi = useApi(identityApiRef);
 
   const [resources, setResources] = useState<InfraResourceInfo[]>([]);
+  const [ownershipRefs, setOwnershipRefs] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
   const [search, setSearch] = useState('');
   const [selectedType, setSelectedType] = useState<string>('all');
+  const [selectedEnv, setSelectedEnv] = useState<string>('all');
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [deleteTarget, setDeleteTarget] = useState<InfraResourceInfo | null>(
     null,
@@ -216,12 +220,34 @@ export const InfraPage = () => {
     loadResources();
   }, [loadResources]);
 
+  useEffect(() => {
+    let active = true;
+    identityApi
+      .getBackstageIdentity()
+      .then(identity => {
+        if (active) {
+          setOwnershipRefs(identity.ownershipEntityRefs ?? []);
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setOwnershipRefs([]);
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [identityApi]);
+
   const allGroups = useMemo(() => groupResourcesByType(resources), [resources]);
 
   const filteredGroups = useMemo(() => {
     const q = search.trim().toLowerCase();
     const matching = resources.filter(res => {
       if (selectedType !== 'all' && res.type.toLowerCase() !== selectedType) {
+        return false;
+      }
+      if (selectedEnv !== 'all' && (res.environment || 'unassigned') !== selectedEnv) {
         return false;
       }
       if (!q) return true;
@@ -232,6 +258,7 @@ export const InfraPage = () => {
         res.type,
         res.owner,
         res.namespace,
+        res.environment,
         res.region,
         res.team,
         res.gitSource?.repoSlug,
@@ -244,7 +271,7 @@ export const InfraPage = () => {
       return haystack.includes(q);
     });
     return groupResourcesByType(matching);
-  }, [resources, search, selectedType]);
+  }, [resources, search, selectedType, selectedEnv]);
 
   const toggleGroup = (type: string) => {
     setCollapsed(prev => ({ ...prev, [type]: !prev[type] }));
@@ -433,12 +460,32 @@ export const InfraPage = () => {
             </Select>
           </FormControl>
 
-          {(search || selectedType !== 'all') && (
+          <FormControl
+            variant="outlined"
+            size="small"
+            className={classes.typeSelect}
+          >
+            <InputLabel id="infra-env-filter-label">Ambiente</InputLabel>
+            <Select
+              labelId="infra-env-filter-label"
+              label="Ambiente"
+              value={selectedEnv}
+              onChange={e => setSelectedEnv(String(e.target.value))}
+            >
+              <MenuItem value="all">Todos os ambientes</MenuItem>
+              <MenuItem value="prod">Produção (prod)</MenuItem>
+              <MenuItem value="staging">Homologação (staging)</MenuItem>
+              <MenuItem value="dev">Desenvolvimento (dev)</MenuItem>
+            </Select>
+          </FormControl>
+
+          {(search || selectedType !== 'all' || selectedEnv !== 'all') && (
             <Button
               size="small"
               onClick={() => {
                 setSearch('');
                 setSelectedType('all');
+                setSelectedEnv('all');
               }}
             >
               Limpar filtros
@@ -557,6 +604,39 @@ export const InfraPage = () => {
                                   </Typography>
                                 )}
                                 <Box className={classes.chipRow}>
+                                  {item.environment && (
+                                    <Chip
+                                      size="small"
+                                      label={item.environment.toUpperCase()}
+                                      style={
+                                        item.environment === 'prod'
+                                          ? {
+                                              backgroundColor:
+                                                'rgba(244, 67, 54, 0.18)',
+                                              color: '#ff8a80',
+                                              border:
+                                                '1px solid rgba(244, 67, 54, 0.5)',
+                                              fontWeight: 700,
+                                            }
+                                          : item.environment === 'staging'
+                                            ? {
+                                                backgroundColor:
+                                                  'rgba(255, 193, 7, 0.18)',
+                                                color: '#ffd54f',
+                                                border:
+                                                  '1px solid rgba(255, 193, 7, 0.5)',
+                                                fontWeight: 600,
+                                              }
+                                            : {
+                                                backgroundColor:
+                                                  'rgba(33, 150, 243, 0.16)',
+                                                color: '#90caf9',
+                                                border:
+                                                  '1px solid rgba(33, 150, 243, 0.45)',
+                                              }
+                                      }
+                                    />
+                                  )}
                                   {item.region && (
                                     <Chip
                                       size="small"
@@ -653,29 +733,40 @@ export const InfraPage = () => {
                                   </LinkButton>
                                 )}
 
-                                <Tooltip
-                                  title={
-                                    item.gitSource
-                                      ? 'Excluir recurso via GitOps (GitHub + Argo CD)'
-                                      : 'Recurso local (não gerenciado via repositório GitHub)'
-                                  }
-                                >
-                                  <span>
-                                    <IconButton
-                                      size="small"
-                                      aria-label={`Excluir ${item.name}`}
-                                      disabled={!item.gitSource}
-                                      onClick={() => setDeleteTarget(item)}
-                                      style={
-                                        item.gitSource
-                                          ? { color: '#f44336' }
-                                          : undefined
-                                      }
-                                    >
-                                      <DeleteOutlineIcon fontSize="small" />
-                                    </IconButton>
-                                  </span>
-                                </Tooltip>
+                                {(() => {
+                                  const access = canManageInfraResource(
+                                    item,
+                                    ownershipRefs,
+                                  );
+                                  const canDelete =
+                                    Boolean(item.gitSource) && access.allowed;
+                                  const tooltipTitle = !item.gitSource
+                                    ? 'Recurso local (não gerenciado via repositório GitHub)'
+                                    : !access.allowed
+                                      ? access.reason ??
+                                        'Sem permissão para excluir este recurso'
+                                      : 'Excluir recurso via GitOps (GitHub + Argo CD)';
+
+                                  return (
+                                    <Tooltip title={tooltipTitle}>
+                                      <span>
+                                        <IconButton
+                                          size="small"
+                                          aria-label={`Excluir ${item.name}`}
+                                          disabled={!canDelete}
+                                          onClick={() => setDeleteTarget(item)}
+                                          style={
+                                            canDelete
+                                              ? { color: '#f44336' }
+                                              : undefined
+                                          }
+                                        >
+                                          <DeleteOutlineIcon fontSize="small" />
+                                        </IconButton>
+                                      </span>
+                                    </Tooltip>
+                                  );
+                                })()}
                               </TableCell>
                             </TableRow>
                           );

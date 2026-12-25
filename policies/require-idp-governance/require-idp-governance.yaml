@@ -34,6 +34,7 @@ spec:
           'kyverno',
           'floci',
           'gcp-emulator',
+          'idp-network',
           'backstage'
         ])
       message: "Não é permitido provisionar recursos do IdP em namespaces reservados da plataforma ou do sistema."

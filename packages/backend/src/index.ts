@@ -19,6 +19,7 @@ backend.add(import('@backstage/plugin-scaffolder-backend-module-github'));
 backend.add(
   import('@backstage/plugin-scaffolder-backend-module-notifications'),
 );
+backend.add(import('./plugins/techdocsAppendAction'));
 
 // techdocs plugin
 backend.add(import('@backstage/plugin-techdocs-backend'));
@@ -41,12 +42,9 @@ backend.add(import('@backstage/plugin-catalog-backend-module-github-org'));
 // See https://backstage.io/docs/features/software-catalog/configuration#subscribing-to-catalog-errors
 backend.add(import('@backstage/plugin-catalog-backend-module-logs'));
 
-// permission plugin
+// permission plugin (RBAC por time + Platform Admins)
 backend.add(import('@backstage/plugin-permission-backend'));
-// See https://backstage.io/docs/permissions/getting-started for how to create your own permission policy
-backend.add(
-  import('@backstage/plugin-permission-backend-module-allow-all-policy'),
-);
+backend.add(import('./plugins/idpPermissionPolicy'));
 
 // search plugin
 backend.add(import('@backstage/plugin-search-backend'));
@@ -59,14 +57,19 @@ backend.add(import('@backstage/plugin-search-backend-module-pg'));
 backend.add(import('@backstage/plugin-search-backend-module-catalog'));
 backend.add(import('@backstage/plugin-search-backend-module-techdocs'));
 
-// kubernetes plugin (requer K8S_URL e K8S_SA_TOKEN — carregados via `eval "$(scripts/k8s-env.sh)"`)
-// Evita travar a inicialização do backend (e o catalog processing engine) se as variáveis não forem exportadas.
-if (process.env.K8S_URL && process.env.K8S_SA_TOKEN) {
+// kubernetes plugin: ativo localmente quando K8S_URL/K8S_SA_TOKEN estão definidos
+// (`eval "$(scripts/k8s-env.sh)"`) OU automaticamente dentro de um Pod Kubernetes
+// (onde kubelet injeta KUBERNETES_SERVICE_HOST + ServiceAccount token).
+const hasK8sConfig = Boolean(
+  (process.env.K8S_URL && process.env.K8S_SA_TOKEN) ||
+    process.env.KUBERNETES_SERVICE_HOST,
+);
+if (hasK8sConfig) {
   backend.add(import('@backstage/plugin-kubernetes-backend'));
 } else {
   // eslint-disable-next-line no-console
   console.warn(
-    '[idp] K8S_URL/K8S_SA_TOKEN não definidos — plugin Kubernetes desabilitado nesta sessão. Rode `eval "$(scripts/k8s-env.sh)"` antes de `yarn start` para habilitar /kubernetes.',
+    '[idp] K8S_URL/K8S_SA_TOKEN não definidos — plugin Kubernetes desabilitado nesta sessão. Rode `yarn dev` ou `eval "$(scripts/k8s-env.sh)"` antes de `yarn start` para habilitar /kubernetes.',
   );
 }
 
@@ -77,6 +80,7 @@ backend.add(import('@backstage/plugin-user-settings-backend'));
 backend.add(import('@backstage/plugin-notifications-backend'));
 backend.add(import('@backstage/plugin-signals-backend'));
 backend.add(import('./plugins/infraNotifications'));
+backend.add(import('./plugins/componentAdmin'));
 
 // mcp actions plugin
 backend.add(import('@backstage/plugin-mcp-actions-backend'));

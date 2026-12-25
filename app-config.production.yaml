@@ -1,19 +1,19 @@
+# Configuração de produção do Backstage (sobrepõe app-config.yaml).
+# Carregada automaticamente pelo Dockerfile:
+#   node packages/backend --config app-config.yaml --config app-config.production.yaml
 app:
-  # Should be the same as backend.baseUrl when using the `app-backend` plugin.
-  baseUrl: http://localhost:7007
+  baseUrl: ${APP_BASE_URL}
 
 backend:
-  # Note that the baseUrl should be the URL that the browser and other clients
-  # should use when communicating with the backend, i.e. it needs to be
-  # reachable not just from within the backend host, but from all of your
-  # callers. When its value is "http://localhost:7007", it's strictly private
-  # and can't be reached by others.
-  baseUrl: http://localhost:7007
-  # The listener can also be expressed as a single <host>:<port> string. In this case we bind to
-  # all interfaces, the most permissive setting. The right value depends on your specific deployment.
+  baseUrl: ${BACKEND_BASE_URL}
   listen: ':7007'
-
-  # config options: https://node-postgres.com/apis/client
+  cors:
+    origin: ${APP_BASE_URL}
+    methods: [GET, HEAD, PATCH, POST, PUT, DELETE]
+    credentials: true
+  auth:
+    keys:
+      - secret: ${BACKEND_SECRET}
   database:
     client: pg
     connection:
@@ -21,35 +21,55 @@ backend:
       port: ${POSTGRES_PORT}
       user: ${POSTGRES_USER}
       password: ${POSTGRES_PASSWORD}
-      # https://node-postgres.com/features/ssl
-      # you can set the sslmode configuration option via the `PGSSLMODE` environment variable
-      # see https://www.postgresql.org/docs/current/libpq-ssl.html Table 33.1. SSL Mode Descriptions (e.g. require)
-      # ssl:
-      #   ca: # if you have a CA file and want to verify it you can uncomment this section
-      #     $file: <file-path>/ca/server.crt
+      database: ${POSTGRES_DB}
 
 auth:
+  environment: production
   providers:
-    guest: {}
+    github:
+      production:
+        clientId: ${AUTH_GITHUB_CLIENT_ID}
+        clientSecret: ${AUTH_GITHUB_CLIENT_SECRET}
+        additionalScopes:
+          - repo
+          - read:org
+          - workflow
+        signIn:
+          resolvers:
+            - resolver: usernameMatchingUserEntityName
 
 catalog:
-  # Overrides the default list locations from app-config.yaml as these contain example data.
-  # See https://backstage.io/docs/features/software-catalog/#adding-components-to-the-catalog for more details
-  # on how to get entities into the catalog.
   locations:
-    # Local example data, replace this with your production config, these are intended for demo use only.
-    # File locations are relative to the backend process, typically in a deployed context, such as in a Docker container, this will be the root
+    # Caminhos relativos ao WORKDIR /app da imagem Docker de produção
     - type: file
-      target: ./examples/entities.yaml
-
-    # Local example template
-    - type: file
-      target: ./examples/template/template.yaml
+      target: ./catalog/platform-admins.yaml
       rules:
-        - allow: [Template]
-
-    # Local example organizational data
+        - allow: [Group]
     - type: file
-      target: ./examples/org.yaml
+      target: ./catalog-info.yaml
       rules:
-        - allow: [User, Group]
+        - allow: [Component]
+
+# Em produção dentro do cluster (Pod com serviceAccountName: backstage-reader),
+# o plugin Kubernetes autentica automaticamente via ServiceAccount in-cluster,
+# dispensando tokens estáticos.
+kubernetes:
+  serviceLocatorMethod:
+    type: multiTenant
+  clusterLocatorMethods:
+    - type: config
+      clusters:
+        - name: platform
+          url: ${K8S_URL}
+          authProvider: serviceAccount
+          skipTLSVerify: false
+
+# Em clusters gerenciados (EKS/GKE), recomenda-se publicar TechDocs no CI para S3/GCS
+# com `builder: external` e `publisher.type: awsS3` ou `googleGcs`.
+techdocs:
+  builder: 'external'
+  publisher:
+    type: 'local'
+
+permission:
+  enabled: true

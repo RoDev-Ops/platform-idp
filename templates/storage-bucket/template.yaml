@@ -2,13 +2,10 @@ apiVersion: scaffolder.backstage.io/v1beta3
 kind: Template
 metadata:
   name: storage-bucket-template
-  title: Storage Bucket (Crossplane)
+  title: Storage Bucket (S3 / Cloud Storage)
   description: >-
-    Aloca um StorageBucket (Crossplane) dentro de um repositório de projeto
-    existente na organização Platform-Engineering-Project via Pull Request. O
-    namespace Kubernetes é derivado automaticamente do nome do repositório do
-    serviço. Após o merge, o Argo CD descobre e provisiona o recurso no cluster
-    e o Backstage o importa no catálogo.
+    Aloca um StorageBucket dentro de um repositório de projeto
+    existente via Pull Request.
   tags:
     - crossplane
     - storage
@@ -28,10 +25,8 @@ spec:
           title: Repositório do projeto
           type: string
           description: >-
-            Selecione um projeto real existente na organização
-            Platform-Engineering-Project (comece a digitar para filtrar). O
-            namespace Kubernetes do recurso será automaticamente o nome deste
-            repositório/serviço.
+            Selecione um projeto existente (comece a digitar para filtrar). O
+            namespace Kubernetes do recurso será derivado do repositório/serviço.
           ui:field: ProjectRepoPicker
           ui:options:
             host: github.com

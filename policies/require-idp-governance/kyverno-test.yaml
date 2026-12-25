@@ -17,3 +17,8 @@ results:
     kind: StorageBucket
     resources: [missing-owner-bucket, missing-k8s-id-bucket, reserved-ns-bucket]
     result: fail
+  - policy: require-idp-governance
+    isValidatingPolicy: true
+    kind: RelationalDatabase
+    resources: [reserved-network-ns-db]
+    result: fail

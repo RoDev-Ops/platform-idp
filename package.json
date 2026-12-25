@@ -8,6 +8,9 @@
   "scripts": {
     "start": "backstage-cli repo start",
     "dev": "bash scripts/start-dev.sh",
+    "bootstrap:local": "bash scripts/bootstrap-cluster.sh --mode local",
+    "bootstrap:cloud": "bash scripts/bootstrap-cluster.sh --mode cloud",
+    "verify:cluster": "bash scripts/verify-cluster.sh --mode local",
     "build:backend": "yarn workspace backend build",
     "build:all": "backstage-cli repo build --all",
     "build-image": "yarn workspace backend build-image",

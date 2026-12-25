@@ -41,6 +41,7 @@
     "@backstage/plugin-scaffolder-backend": "^4.3.2",
     "@backstage/plugin-scaffolder-backend-module-github": "^0.10.5",
     "@backstage/plugin-scaffolder-backend-module-notifications": "^0.1.29",
+    "@backstage/plugin-scaffolder-node": "^2.0.0",
     "@backstage/plugin-search-backend": "^2.1.10",
     "@backstage/plugin-search-backend-module-catalog": "^0.3.22",
     "@backstage/plugin-search-backend-module-pg": "^0.5.62",

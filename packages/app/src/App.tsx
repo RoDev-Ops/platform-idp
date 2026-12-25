@@ -5,12 +5,14 @@ import { homeModule } from './modules/home';
 import { authModule } from './modules/auth';
 import { themeModule } from './modules/theme';
 import { scaffolderFieldsModule } from './modules/scaffolder';
+import { catalogAdminModule } from './modules/component-admin';
 import { infraPlugin } from './modules/infra';
 import { k8sDashboardPlugin } from './modules/k8s-dashboard';
 
 export default createApp({
   features: [
     catalogPlugin,
+    catalogAdminModule,
     navModule,
     homeModule,
     authModule,

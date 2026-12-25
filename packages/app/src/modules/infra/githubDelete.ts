@@ -93,6 +93,44 @@ async function ghRequest<T>(
   return (await res.json()) as T;
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Remove um bloco de documentação de recurso previamente anexado em `docs/infrastructure.md`
+ * (delimitado por `<!-- idp-resource:start:<tipo>:<nome> --> ... <!-- idp-resource:end:... -->`).
+ */
+export function removeResourceDocBlock(
+  markdown: string,
+  resourceName: string,
+): { content: string; removed: boolean } {
+  const candidates = [
+    resourceName.trim(),
+    resourceName.trim().replace(/^db-/, ''),
+  ].filter(Boolean);
+
+  let updated = markdown.replace(/\r\n/g, '\n');
+  let removed = false;
+
+  for (const name of [...new Set(candidates)]) {
+    const escaped = escapeRegExp(name);
+    const re = new RegExp(
+      `\\n*<!-- idp-resource:start:[^\\s>]*:${escaped} -->[\\s\\S]*?<!-- idp-resource:end:[^\\s>]*:${escaped} -->\\n*`,
+      'g',
+    );
+    if (re.test(updated)) {
+      updated = updated.replace(re, '\n\n');
+      removed = true;
+    }
+  }
+
+  return {
+    content: `${updated.trimEnd()}\n`,
+    removed,
+  };
+}
+
 function sanitizeBranchSegment(value: string): string {
   return value
     .toLowerCase()
@@ -152,11 +190,13 @@ export async function deleteInfraResourceFromGitHub(
     token,
     `${repoPrefix}/git/trees/${baseTreeSha}?recursive=1`,
   );
-  const existingPaths = new Set(
-    treeInfo.tree.filter(entry => entry.type === 'blob').map(e => e.path),
+  const existingEntries = new Map(
+    treeInfo.tree
+      .filter(entry => entry.type === 'blob')
+      .map(e => [e.path, e.sha]),
   );
   const filesToDelete = [...new Set(candidateFiles)].filter(p =>
-    existingPaths.has(p),
+    existingEntries.has(p),
   );
 
   if (filesToDelete.length === 0) {
@@ -165,7 +205,60 @@ export async function deleteInfraResourceFromGitHub(
     );
   }
 
-  // 4. Cria uma nova Git tree marcando os arquivos como deletados (sha: null)
+  // 3b. Se o repositório tiver `docs/infrastructure.md` com bloco deste recurso,
+  // remove também a seção do TechDocs no mesmo commit atômico de exclusão.
+  const treeUpdates: Array<{
+    path: string;
+    mode: string;
+    type: string;
+    sha?: string | null;
+    content?: string;
+  }> = filesToDelete.map(path => ({
+    path,
+    mode: '100644',
+    type: 'blob',
+    sha: null,
+  }));
+
+  const infraDocPath = 'docs/infrastructure.md';
+  const infraDocSha = existingEntries.get(infraDocPath);
+  let cleanedTechDocs = false;
+  if (infraDocSha) {
+    try {
+      const blob = await ghRequest<{ content?: string; encoding?: string }>(
+        fetchFn,
+        token,
+        `${repoPrefix}/git/blobs/${infraDocSha}`,
+      );
+      if (typeof blob.content === 'string') {
+        const raw =
+          blob.encoding === 'base64'
+            ? atob(blob.content.replace(/\n/g, ''))
+            : blob.content;
+        // Decode UTF-8 safely from base64 bytes
+        const decoded =
+          blob.encoding === 'base64'
+            ? new TextDecoder().decode(
+                Uint8Array.from(raw, c => c.charCodeAt(0)),
+              )
+            : raw;
+        const result = removeResourceDocBlock(decoded, resourceName);
+        if (result.removed) {
+          treeUpdates.push({
+            path: infraDocPath,
+            mode: '100644',
+            type: 'blob',
+            content: result.content,
+          });
+          cleanedTechDocs = true;
+        }
+      }
+    } catch {
+      // Falha ao limpar TechDocs não deve bloquear a exclusão do recurso
+    }
+  }
+
+  // 4. Cria uma nova Git tree marcando os arquivos como deletados (sha: null) + TechDocs atualizado
   const newTree = await ghRequest<{ sha: string }>(
     fetchFn,
     token,
@@ -174,12 +267,7 @@ export async function deleteInfraResourceFromGitHub(
       method: 'POST',
       body: JSON.stringify({
         base_tree: baseTreeSha,
-        tree: filesToDelete.map(path => ({
-          path,
-          mode: '100644',
-          type: 'blob',
-          sha: null,
-        })),
+        tree: treeUpdates,
       }),
     },
   );
@@ -234,6 +322,9 @@ export async function deleteInfraResourceFromGitHub(
     '',
     `### Arquivos removidos`,
     ...filesToDelete.map(f => `- \`${f}\``),
+    cleanedTechDocs
+      ? `\n### Documentação atualizada\n- \`${infraDocPath}\` (seção do recurso removida automaticamente do TechDocs)`
+      : null,
     '',
     `> Após aprovação e merge deste PR:`,
     `> 1. O **Argo CD** (\`prune: true\`) removerá o XR do cluster Kubernetes e o **Crossplane** desalocará o recurso.`,

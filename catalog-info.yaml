@@ -1,13 +1,21 @@
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
-  name: idp
-  description: An example of a Backstage application.
-  # Example for optional annotations
-  # annotations:
-  #   github.com/project-slug: backstage/backstage
-  #   backstage.io/techdocs-ref: dir:.
+  name: platform-idp
+  title: Internal Developer Platform (IdP)
+  description: >-
+    Portal Backstage, GitOps multi-repo (Argo CD), Crossplane v2 multi-cloud
+    (AWS S3/RDS/EC2 + GCP Cloud SQL), Landing Zones de rede e guardrails Kyverno 1.20.
+  annotations:
+    github.com/project-slug: RoDev-Ops/platform-idp
+    backstage.io/techdocs-ref: dir:.
+  tags:
+    - backstage
+    - crossplane
+    - argocd
+    - kyverno
+    - platform-engineering
 spec:
   type: website
-  owner: john@example.com
-  lifecycle: experimental
+  lifecycle: production
+  owner: group:default/platform-admins
